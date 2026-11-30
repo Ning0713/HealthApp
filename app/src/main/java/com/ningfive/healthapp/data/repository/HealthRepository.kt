@@ -166,6 +166,7 @@ class HealthRepository(
     fun observeCustomExercises(): Flow<List<ExerciseItemEntity>> = db.exerciseDao().observeCustomExercises()
     suspend fun saveCustomExercise(item: ExerciseItemEntity): Long =
         db.exerciseDao().insertExercise(item.copy(isCustom = true))
+    suspend fun updateExercise(item: ExerciseItemEntity) = db.exerciseDao().updateExercise(item)
     suspend fun deleteExercise(item: ExerciseItemEntity) = db.exerciseDao().deleteExercise(item)
 
     fun observeExerciseLogsByDate(date: String): Flow<List<ExerciseLogEntity>> =

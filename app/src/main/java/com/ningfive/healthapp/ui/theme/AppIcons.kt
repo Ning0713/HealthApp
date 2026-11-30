@@ -418,4 +418,17 @@ object AppIcons {
             }
         }
     }
+
+    val Edit: ImageVector by lazy {
+        icon("Edit") {
+            strokePath(this) {
+                moveTo(4f, 20f); lineTo(8.5f, 19f); lineTo(19.2f, 8.3f)
+                curveTo(20f, 7.5f, 20f, 6.2f, 19.2f, 5.4f)
+                lineTo(18.6f, 4.8f)
+                curveTo(17.8f, 4f, 16.5f, 4f, 15.7f, 4.8f)
+                lineTo(5f, 15.5f); close()
+                moveTo(13.8f, 6.7f); lineTo(17.3f, 10.2f)
+            }
+        }
+    }
 }

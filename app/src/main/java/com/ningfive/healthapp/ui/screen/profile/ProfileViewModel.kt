@@ -310,12 +310,61 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun saveCustomFood(item: FoodItemEntity) {
+        viewModelScope.launch {
+            val clean = item.copy(
+                name = item.name.trim(),
+                brand = item.brand.trim(),
+                defaultUnitName = item.defaultUnitName.trim().ifBlank { "份" },
+                gramsPerUnit = item.gramsPerUnit.coerceAtLeast(1f),
+                kcalPer100g = item.kcalPer100g.coerceAtLeast(0f),
+                carbsPer100g = item.carbsPer100g.coerceAtLeast(0f),
+                proteinPer100g = item.proteinPer100g.coerceAtLeast(0f),
+                fatPer100g = item.fatPer100g.coerceAtLeast(0f),
+                fiberPer100g = item.fiberPer100g.coerceAtLeast(0f),
+                mineralsPer100g = item.mineralsPer100g.coerceAtLeast(0f),
+                vitaminsPer100g = item.vitaminsPer100g.coerceAtLeast(0f),
+                isCustom = true
+            )
+            if (clean.id > 0L) {
+                repo.updateFood(clean)
+                transientState.update { it.copy(statusMessage = "已保存「${clean.name}」的修改") }
+            } else {
+                repo.saveCustomFood(clean)
+                transientState.update { it.copy(statusMessage = "已新建自定义食物「${clean.name}」") }
+            }
+        }
+    }
+
     fun deleteCustomFood(item: FoodItemEntity) {
-        viewModelScope.launch { repo.deleteFood(item) }
+        viewModelScope.launch {
+            repo.deleteFood(item)
+            transientState.update { it.copy(statusMessage = "已删除「${item.name}」") }
+        }
+    }
+
+    fun saveCustomExercise(item: ExerciseItemEntity) {
+        viewModelScope.launch {
+            val clean = item.copy(
+                name = item.name.trim(),
+                metValue = item.metValue.coerceIn(1f, 25f),
+                isCustom = true
+            )
+            if (clean.id > 0L) {
+                repo.updateExercise(clean)
+                transientState.update { it.copy(statusMessage = "已保存「${clean.name}」的修改") }
+            } else {
+                repo.saveCustomExercise(clean)
+                transientState.update { it.copy(statusMessage = "已新建自定义运动「${clean.name}」") }
+            }
+        }
     }
 
     fun deleteCustomExercise(item: ExerciseItemEntity) {
-        viewModelScope.launch { repo.deleteExercise(item) }
+        viewModelScope.launch {
+            repo.deleteExercise(item)
+            transientState.update { it.copy(statusMessage = "已删除「${item.name}」") }
+        }
     }
 
     fun clearMessage() {
