@@ -56,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,7 +103,7 @@ fun AiVisionSheet(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(initialMode, targetDate, targetMealType) {
         viewModel.prepareSession(initialMode, targetDate, targetMealType)
@@ -111,7 +112,7 @@ fun AiVisionSheet(
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val uri = pendingCameraUri
+        val uri = pendingCameraUriStr?.let { Uri.parse(it) }
         if (success && uri != null) {
             viewModel.onImageSelected(uri)
         }
@@ -119,7 +120,7 @@ fun AiVisionSheet(
 
     fun launchCameraCapture() {
         val uri = ImagePreprocessor.createTempCaptureUri(context)
-        pendingCameraUri = uri
+        pendingCameraUriStr = uri.toString()
         takePictureLauncher.launch(uri)
     }
 

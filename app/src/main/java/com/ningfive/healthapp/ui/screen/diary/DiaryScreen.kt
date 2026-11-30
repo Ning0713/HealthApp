@@ -59,8 +59,10 @@ import com.ningfive.healthapp.data.local.entity.ExerciseSource
 import com.ningfive.healthapp.data.local.entity.FoodItemEntity
 import com.ningfive.healthapp.data.local.entity.FoodLogEntity
 import com.ningfive.healthapp.data.local.entity.MealType
+import com.ningfive.healthapp.data.share.DailyShareSnapshot
 import com.ningfive.healthapp.di.AppContainer
 import com.ningfive.healthapp.domain.model.NutritionDimension
+import com.ningfive.healthapp.ui.components.DailySharePosterSheet
 import com.ningfive.healthapp.ui.components.FoodPortionSheet
 import com.ningfive.healthapp.ui.components.WeeklyCalorieHeader
 import com.ningfive.healthapp.ui.screen.ai.AiVisionSheet
@@ -92,6 +94,7 @@ fun DiaryScreen(
     var showExercisePicker by remember { mutableStateOf(false) }
     var showWaterSheet by remember { mutableStateOf(false) }
     var showNutritionDetail by remember { mutableStateOf(false) }
+    var showSharePoster by remember { mutableStateOf(false) }
     var showQuickAddMenu by remember { mutableStateOf(false) }
     var aiSheetRequest by remember { mutableStateOf<Pair<AiScanMode, MealType>?>(null) }
 
@@ -132,7 +135,8 @@ fun DiaryScreen(
                     dailyBudget = state.settings.nutritionTargets.dailyCalorieBudget,
                     onSelectDate = viewModel::selectDate,
                     onShiftWeek = viewModel::shiftWeek,
-                    onJumpToday = viewModel::jumpToday
+                    onJumpToday = viewModel::jumpToday,
+                    onShareDaily = { showSharePoster = true }
                 )
             }
 
@@ -476,6 +480,28 @@ fun DiaryScreen(
             totalCalories = state.nutritionTotals.calories,
             breakdown = state.nutritionBreakdown,
             onDismiss = { showNutritionDetail = false }
+        )
+    }
+
+    if (showSharePoster) {
+        DailySharePosterSheet(
+            snapshot = DailyShareSnapshot(
+                date = state.selectedDate,
+                nickname = state.settings.nickname,
+                dailyBudgetKcal = state.settings.nutritionTargets.dailyCalorieBudget,
+                intakeKcal = state.nutritionTotals.calories,
+                burnedKcal = state.totalBurnedKcal,
+                remainingKcal = state.remainingKcal,
+                netKcal = state.netKcal,
+                waterTotalMl = state.waterTotalMl,
+                waterGoalMl = state.settings.dailyWaterGoalMl,
+                activeFastingPlan = state.activeFasting?.planType,
+                breakdown = state.nutritionBreakdown,
+                foodLogs = state.foodLogs,
+                exerciseLogs = state.exerciseLogs
+            ),
+            onResultMessage = viewModel::showMessage,
+            onDismiss = { showSharePoster = false }
         )
     }
 }

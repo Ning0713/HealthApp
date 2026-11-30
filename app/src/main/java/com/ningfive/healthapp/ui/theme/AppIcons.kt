@@ -406,4 +406,16 @@ object AppIcons {
             }
         }
     }
+
+    val Share: ImageVector by lazy {
+        icon("Share") {
+            strokePath(this) {
+                moveTo(18f, 5.5f); arcTo(2.2f, 2.2f, 0f, true, true, 17.99f, 5.5f)
+                moveTo(6f, 12f); arcTo(2.2f, 2.2f, 0f, true, true, 5.99f, 12f)
+                moveTo(18f, 18.5f); arcTo(2.2f, 2.2f, 0f, true, true, 17.99f, 18.5f)
+                moveTo(8f, 10.9f); lineTo(16f, 6.6f)
+                moveTo(8f, 13.1f); lineTo(16f, 17.4f)
+            }
+        }
+    }
 }

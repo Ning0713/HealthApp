@@ -55,6 +55,7 @@ fun WeeklyCalorieHeader(
     onSelectDate: (LocalDate) -> Unit,
     onShiftWeek: (Int) -> Unit,
     onJumpToday: () -> Unit,
+    onShareDaily: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val today = LocalDate.now()
@@ -133,6 +134,33 @@ fun WeeklyCalorieHeader(
                         }
                         Spacer(Modifier.width(4.dp))
                     }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.White.copy(alpha = 0.22f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onShareDaily() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Share,
+                                contentDescription = "分享今日打卡",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "分享",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(2.dp))
                     IconButton(
                         onClick = { onShiftWeek(-1) },
                         modifier = Modifier.size(32.dp)

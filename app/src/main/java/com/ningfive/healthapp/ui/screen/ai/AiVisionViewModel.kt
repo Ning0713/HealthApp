@@ -322,22 +322,8 @@ class AiVisionViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    private suspend fun decodePreviewThumbnail(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
-        runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            appContext.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, bounds)
-            }
-            var sample = 1
-            while (max(bounds.outWidth / sample, bounds.outHeight / sample) > 720) {
-                sample *= 2
-            }
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            appContext.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, opts)
-            }
-        }.getOrNull()
-    }
+    private suspend fun decodePreviewThumbnail(uri: Uri): Bitmap? =
+        ImagePreprocessor.decodeNormalizedBitmap(appContext, uri, maxEdgePx = 720).getOrNull()
 
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory =
