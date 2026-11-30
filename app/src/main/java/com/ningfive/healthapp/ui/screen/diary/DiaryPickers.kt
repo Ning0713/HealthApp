@@ -1,0 +1,950 @@
+package com.ningfive.healthapp.ui.screen.diary
+
+import com.ningfive.healthapp.ui.theme.AppIcons
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ningfive.healthapp.data.local.entity.DrinkType
+import com.ningfive.healthapp.data.local.entity.ExerciseCategory
+import com.ningfive.healthapp.data.local.entity.ExerciseItemEntity
+import com.ningfive.healthapp.data.local.entity.FoodCategory
+import com.ningfive.healthapp.data.local.entity.FoodItemEntity
+import com.ningfive.healthapp.data.local.entity.MealType
+import com.ningfive.healthapp.data.local.entity.WaterLogEntity
+import com.ningfive.healthapp.domain.calculator.ExerciseAndFastingCalculator
+import com.ningfive.healthapp.domain.model.NutritionItemBreakdown
+import com.ningfive.healthapp.ui.components.FoodPortionSheet
+import com.ningfive.healthapp.ui.components.NutritionStructureCard
+import com.ningfive.healthapp.ui.theme.FormatUtils
+import com.ningfive.healthapp.ui.theme.HealthColors
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FoodPickerSheet(
+    foods: List<FoodItemEntity>,
+    selectedDate: LocalDate,
+    mealType: MealType,
+    onOpenAiLabelScan: () -> Unit = {},
+    onToggleFavorite: (FoodItemEntity) -> Unit,
+    onAddFromCatalog: (LocalDate, MealType, FoodItemEntity, String, Float, Float) -> Unit,
+    onAddQuickManual: (LocalDate, MealType, String, Float, Float, Float, Float, Float, Float, Float) -> Unit,
+    onCreateCustomFood: (String, FoodCategory, Float, Float, Float, Float, Float, Float, Float, String, Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf("ALL") }
+    var pickedFood by remember { mutableStateOf<FoodItemEntity?>(null) }
+    var showQuickManual by remember { mutableStateOf(false) }
+    var showCreateCustom by remember { mutableStateOf(false) }
+
+    val filteredFoods = remember(foods, query, selectedFilter) {
+        foods.filter { f ->
+            val matchQuery = f.matchesQuery(query)
+            val matchCat = when (selectedFilter) {
+                "ALL" -> true
+                "FAV" -> f.isFavorite
+                "CUSTOM" -> f.isCustom
+                else -> f.category == selectedFilter
+            }
+            matchQuery && matchCat
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = HealthColors.PageBg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.90f)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = "添加${mealType.label}食物",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HealthColors.TextPrimary
+                    )
+                    Text(
+                        text = "本地库 ${foods.size} 项 · 支持品牌与别名搜索",
+                        fontSize = 11.sp,
+                        color = HealthColors.TextMuted
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // Quick utility chips row: AI Scan Label / Quick Calorie / Create Custom
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = HealthColors.SoftGreenBg,
+                    border = BorderStroke(1.dp, HealthColors.PrimaryGreen.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onOpenAiLabelScan() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(AppIcons.PhotoCamera, contentDescription = null, tint = HealthColors.PrimaryGreenDeep, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI 识图建卡", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = HealthColors.PrimaryGreenDeep)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, HealthColors.CardBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showQuickManual = true }
+                ) {
+                    Text(
+                        "快捷记热量",
+                        fontSize = 12.sp,
+                        color = HealthColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, HealthColors.CardBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showCreateCustom = true }
+                ) {
+                    Text(
+                        "+ 自定义食物",
+                        fontSize = 12.sp,
+                        color = HealthColors.PrimaryGreenDeep,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("搜食物/品牌（麦当劳、塔斯汀、萨莉亚、米村、泡面…）", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清空", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            // Category chips (all 12 categories + ALL/FAV/CUSTOM)
+            val filters = buildList {
+                add("ALL" to "全部")
+                add("FAV" to "收藏")
+                add("CUSTOM" to "自建")
+                FoodCategory.entries.forEach { add(it.name to it.label) }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                filters.forEach { (key, label) ->
+                    FilterChip(
+                        selected = selectedFilter == key,
+                        onClick = { selectedFilter = key },
+                        label = { Text(label, fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = HealthColors.PrimaryGreen,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(filteredFoods, key = { it.id }) { food ->
+                    val defaultKcal = food.kcalPer100g * (food.gramsPerUnit / 100f)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, HealthColors.CardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { pickedFood = food }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = food.name,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = HealthColors.TextPrimary
+                                    )
+                                    if (food.brand.isNotBlank()) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = HealthColors.WaterSoftBg
+                                        ) {
+                                            Text(
+                                                food.brand,
+                                                fontSize = 10.sp,
+                                                color = HealthColors.WaterBlue,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                    if (food.isCustom) {
+                                        Spacer(Modifier.width(5.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = HealthColors.SoftGreenBg
+                                        ) {
+                                            Text(
+                                                "自建",
+                                                fontSize = 10.sp,
+                                                color = HealthColors.PrimaryGreenDeep,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = "${FormatUtils.fmt1(food.kcalPer100g)}千卡/100g · 1${food.defaultUnitName}(${FormatUtils.fmt1(food.gramsPerUnit)}g) ≈ ${FormatUtils.fmt1(defaultKcal)}千卡",
+                                    fontSize = 11.sp,
+                                    color = HealthColors.TextSecondary
+                                )
+                            }
+                            IconButton(onClick = { onToggleFavorite(food) }, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    imageVector = if (food.isFavorite) Icons.Rounded.Star else AppIcons.StarBorder,
+                                    contentDescription = "收藏",
+                                    tint = if (food.isFavorite) HealthColors.StatusYellow else HealthColors.TextMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pickedFood?.let { f ->
+        FoodPortionSheet(
+            food = f,
+            initialDate = selectedDate,
+            initialMealType = mealType,
+            onToggleFavorite = { onToggleFavorite(f) },
+            onDismiss = { pickedFood = null },
+            onConfirm = { date, meal, unit, amt, grams ->
+                onAddFromCatalog(date, meal, f, unit, amt, grams)
+                pickedFood = null
+            }
+        )
+    }
+
+    if (showQuickManual) {
+        QuickManualFoodDialog(
+            onDismiss = { showQuickManual = false },
+            onConfirm = { name, kcal, c, p, f, fib, min, vit ->
+                onAddQuickManual(selectedDate, mealType, name, kcal, c, p, f, fib, min, vit)
+                showQuickManual = false
+            }
+        )
+    }
+
+    if (showCreateCustom) {
+        CreateCustomFoodDialog(
+            onDismiss = { showCreateCustom = false },
+            onConfirm = { name, cat, kcal, c, p, f, fib, min, vit, unit, grams ->
+                onCreateCustomFood(name, cat, kcal, c, p, f, fib, min, vit, unit, grams)
+                showCreateCustom = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun QuickManualFoodDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, Float, Float, Float, Float, Float, Float, Float) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var kcal by remember { mutableStateOf("") }
+    var carbs by remember { mutableStateOf("") }
+    var protein by remember { mutableStateOf("") }
+    var fat by remember { mutableStateOf("") }
+    var fiber by remember { mutableStateOf("") }
+    var minerals by remember { mutableStateOf("") }
+    var vitamins by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("快捷手动记热量", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("餐食名称（如：公司套餐）") }, singleLine = true)
+                OutlinedTextField(
+                    value = kcal,
+                    onValueChange = { kcal = it },
+                    label = { Text("热量（千卡，必填）") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = carbs, onValueChange = { carbs = it }, label = { Text("碳水g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = protein, onValueChange = { protein = it }, label = { Text("蛋白g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = fat, onValueChange = { fat = it }, label = { Text("脂肪g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = fiber, onValueChange = { fiber = it }, label = { Text("纤维g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = minerals, onValueChange = { minerals = it }, label = { Text("矿物质g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = vitamins, onValueChange = { vitamins = it }, label = { Text("维生素g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val k = kcal.toFloatOrNull() ?: return@Button
+                    onConfirm(
+                        name.ifBlank { "快捷餐食" },
+                        k,
+                        carbs.toFloatOrNull() ?: 0f,
+                        protein.toFloatOrNull() ?: 0f,
+                        fat.toFloatOrNull() ?: 0f,
+                        fiber.toFloatOrNull() ?: 0f,
+                        minerals.toFloatOrNull() ?: 0f,
+                        vitamins.toFloatOrNull() ?: 0f
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen)
+            ) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
+fun CreateCustomFoodDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, FoodCategory, Float, Float, Float, Float, Float, Float, Float, String, Float) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(FoodCategory.HOME_DISH) }
+    var kcal by remember { mutableStateOf("") }
+    var carbs by remember { mutableStateOf("0") }
+    var protein by remember { mutableStateOf("0") }
+    var fat by remember { mutableStateOf("0") }
+    var fiber by remember { mutableStateOf("0") }
+    var minerals by remember { mutableStateOf("0") }
+    var vitamins by remember { mutableStateOf("0") }
+    var unitName by remember { mutableStateOf("份") }
+    var gramsPerUnit by remember { mutableStateOf("100") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("新建自定义食物（每100克）", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("食物名称") }, singleLine = true)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FoodCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat.label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                OutlinedTextField(value = kcal, onValueChange = { kcal = it }, label = { Text("热量 (千卡/100g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = carbs, onValueChange = { carbs = it }, label = { Text("碳水g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = protein, onValueChange = { protein = it }, label = { Text("蛋白g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = fat, onValueChange = { fat = it }, label = { Text("脂肪g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = fiber, onValueChange = { fiber = it }, label = { Text("纤维g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = minerals, onValueChange = { minerals = it }, label = { Text("矿物质g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = vitamins, onValueChange = { vitamins = it }, label = { Text("维生素g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = unitName, onValueChange = { unitName = it }, label = { Text("常用单位(如碗/份)") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = gramsPerUnit, onValueChange = { gramsPerUnit = it }, label = { Text("每单位克数") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val k = kcal.toFloatOrNull() ?: return@Button
+                    if (name.isBlank()) return@Button
+                    onConfirm(
+                        name,
+                        category,
+                        k,
+                        carbs.toFloatOrNull() ?: 0f,
+                        protein.toFloatOrNull() ?: 0f,
+                        fat.toFloatOrNull() ?: 0f,
+                        fiber.toFloatOrNull() ?: 0f,
+                        minerals.toFloatOrNull() ?: 0f,
+                        vitamins.toFloatOrNull() ?: 0f,
+                        unitName,
+                        gramsPerUnit.toFloatOrNull() ?: 100f
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen)
+            ) { Text("创建") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExercisePickerSheet(
+    exercises: List<ExerciseItemEntity>,
+    weightKg: Float,
+    onDismiss: () -> Unit,
+    onConfirm: (ExerciseItemEntity?, String, Int, Float, String) -> Unit,
+    onCreateCustom: (String, ExerciseCategory, Float) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    var selectedCat by remember { mutableStateOf("ALL") }
+    var selectedItem by remember { mutableStateOf<ExerciseItemEntity?>(exercises.firstOrNull()) }
+    var durationText by remember { mutableStateOf("30") }
+    var manualKcalText by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var showCreateCustom by remember { mutableStateOf(false) }
+
+    val filtered = remember(exercises, query, selectedCat) {
+        exercises.filter {
+            (query.isBlank() || it.name.contains(query.trim(), ignoreCase = true)) &&
+                (selectedCat == "ALL" || it.category == selectedCat)
+        }
+    }
+
+    val durationMin = durationText.toIntOrNull()?.coerceAtLeast(1) ?: 30
+    val autoKcal = selectedItem?.let {
+        ExerciseAndFastingCalculator.calculateExerciseCalories(it.metValue, weightKg, durationMin)
+    } ?: 0f
+    val effectiveKcal = manualKcalText.toFloatOrNull() ?: autoKcal
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = HealthColors.PageBg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.86f)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("记录运动消耗", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
+                Row {
+                    TextButton(onClick = { showCreateCustom = true }) {
+                        Text("+ 自建运动", color = HealthColors.WaterBlue, fontSize = 13.sp)
+                    }
+                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "关闭") }
+                }
+            }
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("搜索运动类型（如：健走、跑步、力量训练）") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedCat == "ALL",
+                    onClick = { selectedCat = "ALL" },
+                    label = { Text("全部", fontSize = 12.sp) }
+                )
+                ExerciseCategory.entries.forEach { cat ->
+                    FilterChip(
+                        selected = selectedCat == cat.name,
+                        onClick = { selectedCat = cat.name },
+                        label = { Text(cat.label, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(filtered, key = { it.id }) { ex ->
+                    val isSel = selectedItem?.id == ex.id
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSel) HealthColors.WaterSoftBg else Color.White,
+                        border = BorderStroke(1.dp, if (isSel) HealthColors.WaterBlue else HealthColors.CardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                selectedItem = ex
+                                manualKcalText = ""
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(ex.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = HealthColors.TextPrimary)
+                            Text("MET ${FormatUtils.fmt1(ex.metValue)}", fontSize = 12.sp, color = HealthColors.WaterBlue)
+                        }
+                    }
+                }
+            }
+
+            // Bottom editor for selected exercise
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, HealthColors.CardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = selectedItem?.name ?: "自定义运动",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HealthColors.TextPrimary
+                        )
+                        Text(
+                            text = "预计消耗 ${FormatUtils.fmt1(effectiveKcal)} 千卡",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HealthColors.WaterBlue
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(15, 30, 45, 60).forEach { mins ->
+                            FilterChip(
+                                selected = durationText == mins.toString(),
+                                onClick = { durationText = mins.toString() },
+                                label = { Text("${mins}分钟", fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = durationText,
+                            onValueChange = { durationText = it },
+                            label = { Text("时长(分钟)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = manualKcalText,
+                            onValueChange = { manualKcalText = it },
+                            label = { Text("手填千卡(可选)") },
+                            placeholder = { Text(FormatUtils.fmt1(autoKcal)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            onConfirm(
+                                selectedItem,
+                                selectedItem?.name ?: "运动记录",
+                                durationMin,
+                                effectiveKcal,
+                                note
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = HealthColors.WaterBlue)
+                    ) {
+                        Text("保存运动记录", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+
+    if (showCreateCustom) {
+        var cName by remember { mutableStateOf("") }
+        var cMet by remember { mutableStateOf("5.0") }
+        var cCat by remember { mutableStateOf(ExerciseCategory.CARDIO) }
+        AlertDialog(
+            onDismissRequest = { showCreateCustom = false },
+            title = { Text("新建自定义运动") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = cName, onValueChange = { cName = it }, label = { Text("运动名称") }, singleLine = true)
+                    OutlinedTextField(value = cMet, onValueChange = { cMet = it }, label = { Text("强度 MET 值（如 5.0）") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ExerciseCategory.entries.forEach { cat ->
+                            FilterChip(selected = cCat == cat, onClick = { cCat = cat }, label = { Text(cat.label, fontSize = 11.sp) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (cName.isNotBlank()) {
+                        onCreateCustom(cName, cCat, cMet.toFloatOrNull() ?: 5f)
+                        showCreateCustom = false
+                    }
+                }) { Text("创建") }
+            },
+            dismissButton = { TextButton(onClick = { showCreateCustom = false }) { Text("取消") } }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WaterLogSheet(
+    currentMl: Int,
+    goalMl: Int,
+    cupPresets: List<Int>,
+    logs: List<WaterLogEntity>,
+    onAddWater: (Int, String) -> Unit,
+    onDeleteWater: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedDrink by remember { mutableStateOf(DrinkType.WATER) }
+    var customMlText by remember { mutableStateOf("") }
+    val progress = if (goalMl > 0) (currentMl.toFloat() / goalMl.toFloat()).coerceIn(0f, 1f) else 0f
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = HealthColors.PageBg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("喝水打卡", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "关闭") }
+            }
+
+            Surface(shape = RoundedCornerShape(18.dp), color = Color.White, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Text(
+                            text = "$currentMl ml",
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HealthColors.WaterBlue
+                        )
+                        Text("每日目标 $goalMl ml", fontSize = 13.sp, color = HealthColors.TextSecondary)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = HealthColors.WaterBlue,
+                        trackColor = HealthColors.WaterSoftBg
+                    )
+                }
+            }
+
+            // Drink type row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DrinkType.entries.forEach { d ->
+                    FilterChip(
+                        selected = selectedDrink == d,
+                        onClick = { selectedDrink = d },
+                        label = { Text(d.label, fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = HealthColors.WaterBlue,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            // Quick preset buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                cupPresets.forEach { ml ->
+                    Button(
+                        onClick = { onAddWater(ml, selectedDrink.name) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HealthColors.WaterSoftBg,
+                            contentColor = HealthColors.WaterBlue
+                        ),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 10.dp)
+                    ) {
+                        Text("+${ml}ml", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            }
+
+            // Custom input
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = customMlText,
+                    onValueChange = { customMlText = it },
+                    placeholder = { Text("自定义毫升数") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        customMlText.toIntOrNull()?.takeIf { it > 0 }?.let {
+                            onAddWater(it, selectedDrink.name)
+                            customMlText = ""
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = HealthColors.WaterBlue)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null)
+                    Text("添加")
+                }
+            }
+
+            // Today's logs
+            if (logs.isNotEmpty()) {
+                Text("今日饮水明细", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = HealthColors.TextSecondary)
+                val fmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    logs.forEach { item ->
+                        val timeStr = Instant.ofEpochMilli(item.createdAt)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalTime()
+                            .format(fmt)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "$timeStr · ${DrinkType.fromName(item.drinkType).label} +${item.amountMl}ml",
+                                    fontSize = 13.sp,
+                                    color = HealthColors.TextPrimary
+                                )
+                                IconButton(onClick = { onDeleteWater(item.id) }, modifier = Modifier.size(26.dp)) {
+                                    Icon(AppIcons.DeleteOutline, contentDescription = "删除", tint = HealthColors.TextMuted, modifier = Modifier.size(17.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NutritionDetailSheet(
+    dateLabel: String,
+    totalCalories: Float,
+    breakdown: List<NutritionItemBreakdown>,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = HealthColors.PageBg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            NutritionStructureCard(
+                title = "饮食结构 · 6 维营养分析",
+                subtitle = "$dateLabel（参考小米运动健康每日营养分类）",
+                totalCalories = totalCalories,
+                breakdown = breakdown
+            )
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}

@@ -1,0 +1,1147 @@
+package com.ningfive.healthapp.ui.screen.ai
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ningfive.healthapp.data.ai.AiScanMode
+import com.ningfive.healthapp.data.ai.HealthGrade
+import com.ningfive.healthapp.data.ai.ImagePreprocessor
+import com.ningfive.healthapp.data.ai.IngredientsAnalysisResult
+import com.ningfive.healthapp.data.ai.MealRecognitionResult
+import com.ningfive.healthapp.data.ai.NutritionLabelResult
+import com.ningfive.healthapp.data.local.entity.FoodCategory
+import com.ningfive.healthapp.data.local.entity.MealType
+import com.ningfive.healthapp.ui.theme.AppIcons
+import com.ningfive.healthapp.ui.theme.FormatUtils
+import com.ningfive.healthapp.ui.theme.HealthCard
+import com.ningfive.healthapp.ui.theme.HealthColors
+import java.time.LocalDate
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AiVisionSheet(
+    viewModel: AiVisionViewModel,
+    initialMode: AiScanMode,
+    targetDate: LocalDate,
+    targetMealType: MealType,
+    onOpenAiSettings: () -> Unit,
+    onCompletedMessage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(initialMode, targetDate, targetMealType) {
+        viewModel.prepareSession(initialMode, targetDate, targetMealType)
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            viewModel.onImageSelected(uri)
+        }
+    }
+
+    fun launchCameraCapture() {
+        val uri = ImagePreprocessor.createTempCaptureUri(context)
+        pendingCameraUri = uri
+        takePictureLauncher.launch(uri)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        }
+    }
+
+    val galleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onImageSelected(uri)
+        }
+    }
+
+    fun requestCameraAndCapture() {
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            launchCameraCapture()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = HealthColors.PageBg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+        ) {
+            // Top Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(HealthColors.SoftGreenBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            AppIcons.Sparkle,
+                            contentDescription = null,
+                            tint = HealthColors.PrimaryGreenDeep,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "AI 拍照识图分析",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HealthColors.TextPrimary
+                        )
+                        Text(
+                            text = "${state.aiConfig.providerPreset.shortName} · ${state.aiConfig.modelName}",
+                            fontSize = 11.sp,
+                            color = HealthColors.PrimaryGreenDeep
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        onDismiss()
+                        onOpenAiSettings()
+                    }) {
+                        Text("API配置", fontSize = 12.sp, color = HealthColors.PrimaryGreenDeep)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // 3-Mode Segmented Selector
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = HealthColors.SegmentedBg,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AiScanMode.entries.forEach { mode ->
+                        val selected = state.mode == mode
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) Color.White else Color.Transparent,
+                            shadowElevation = if (selected) 1.dp else 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.selectMode(mode) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                val icon = when (mode) {
+                                    AiScanMode.MEAL_CALORIE -> AppIcons.PhotoCamera
+                                    AiScanMode.NUTRITION_LABEL -> AppIcons.Receipt
+                                    AiScanMode.INGREDIENTS -> AppIcons.Science
+                                }
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (selected) HealthColors.PrimaryGreenDeep else HealthColors.TextSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = mode.title,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) HealthColors.PrimaryGreenDeep else HealthColors.TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // Scrollable Main Body
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = state.mode.subtitle,
+                    fontSize = 12.sp,
+                    color = HealthColors.TextSecondary
+                )
+
+                // API Key Missing Banner
+                if (!state.aiConfig.isConfigured) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFFFF8E7),
+                        border = BorderStroke(1.dp, HealthColors.StatusOrange.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "请先配置你的 AI 视觉 API Key",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HealthColors.StatusOrange
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "默认预置 DeepSeek（deepseek-flash），也支持通义千问/智谱/豆包/OpenAI 等自填接口。",
+                                    fontSize = 11.sp,
+                                    color = HealthColors.TextSecondary
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAiSettings()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = HealthColors.StatusOrange),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("去配置", fontSize = 12.sp, color = Color.White)
+                            }
+                        }
+                    }
+                }
+
+                // Image Picker / Preview Card
+                HealthCard(contentPadding = 12.dp) {
+                    val bitmap = state.previewBitmap
+                    if (bitmap != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(176.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(HealthColors.SegmentedBg)
+                        ) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "待识别图片",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(176.dp)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.Black.copy(alpha = 0.62f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { requestCameraAndCapture() }
+                                ) {
+                                    Text(
+                                        "重拍",
+                                        fontSize = 11.sp,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.Black.copy(alpha = 0.62f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            galleryPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }
+                                ) {
+                                    Text(
+                                        "换图",
+                                        fontSize = 11.sp,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = HealthColors.SoftGreenBg,
+                                border = BorderStroke(1.dp, HealthColors.PrimaryGreen.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { requestCameraAndCapture() }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        AppIcons.PhotoCamera,
+                                        contentDescription = null,
+                                        tint = HealthColors.PrimaryGreenDeep,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("立即拍照", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = HealthColors.PrimaryGreenDeep)
+                                    Text("对准食物或包装表", fontSize = 11.sp, color = HealthColors.TextSecondary)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = HealthColors.WaterSoftBg,
+                                border = BorderStroke(1.dp, HealthColors.WaterBlue.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        galleryPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        AppIcons.PhotoLibrary,
+                                        contentDescription = null,
+                                        tint = HealthColors.WaterBlue,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("相册选图", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = HealthColors.WaterBlue)
+                                    Text("支持外卖截图/照片", fontSize = 11.sp, color = HealthColors.TextSecondary)
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = state.userHint,
+                        onValueChange = viewModel::updateUserHint,
+                        placeholder = { Text(state.mode.hintPlaceholder, fontSize = 12.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Button(
+                        onClick = viewModel::analyzeCurrentImage,
+                        enabled = !state.isAnalyzing && state.selectedImageUri != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen)
+                    ) {
+                        if (state.isAnalyzing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "正在调用 ${state.aiConfig.modelName} 识别...",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Icon(AppIcons.Sparkle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "开始${state.mode.title}",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "隐私提示：照片仅在点击识别后经压缩直连你自填的 API 接口，不经任何第三方中转。",
+                        fontSize = 10.sp,
+                        color = HealthColors.TextMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // Error Banner
+                state.errorMessage?.let { err ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFFFF1F1),
+                        border = BorderStroke(1.dp, HealthColors.StatusRed.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = err,
+                                fontSize = 12.sp,
+                                color = HealthColors.StatusRed,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
+                // Mode-Specific Result Area
+                when (state.mode) {
+                    AiScanMode.MEAL_CALORIE -> {
+                        state.mealResult?.let { result ->
+                            MealResultSection(
+                                result = result,
+                                selectedMealType = state.targetMealType,
+                                onSelectMealType = viewModel::updateTargetMealType,
+                                onToggleItem = viewModel::toggleMealItemSelected,
+                                onAdjustGrams = viewModel::updateMealItemGrams,
+                                onCommit = {
+                                    viewModel.commitSelectedMealItems { msg ->
+                                        onCompletedMessage(msg)
+                                        onDismiss()
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    AiScanMode.NUTRITION_LABEL -> {
+                        state.labelResult?.let { result ->
+                            NutritionLabelResultSection(
+                                result = result,
+                                selectedMealType = state.targetMealType,
+                                onSelectMealType = viewModel::updateTargetMealType,
+                                onSaveOnly = { edited ->
+                                    viewModel.saveLabelFood(edited, alsoLogToMeal = false) { msg ->
+                                        onCompletedMessage(msg)
+                                        onDismiss()
+                                    }
+                                },
+                                onSaveAndLog = { edited ->
+                                    viewModel.saveLabelFood(edited, alsoLogToMeal = true) { msg ->
+                                        onCompletedMessage(msg)
+                                        onDismiss()
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    AiScanMode.INGREDIENTS -> {
+                        state.ingredientsResult?.let { result ->
+                            IngredientsResultSection(
+                                result = result,
+                                onImportExtractedNutrition = {
+                                    viewModel.promoteExtractedNutritionToLabelMode()
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MealResultSection(
+    result: MealRecognitionResult,
+    selectedMealType: MealType,
+    onSelectMealType: (MealType) -> Unit,
+    onToggleItem: (String) -> Unit,
+    onAdjustGrams: (String, Float) -> Unit,
+    onCommit: () -> Unit
+) {
+    val selectedItems = result.items.filter { it.selected }
+    val totalKcal = selectedItems.sumOf { it.totalKcal.toDouble() }.toFloat()
+    val totalCarbs = selectedItems.sumOf { it.totalCarbs.toDouble() }.toFloat()
+    val totalProtein = selectedItems.sumOf { it.totalProtein.toDouble() }.toFloat()
+    val totalFat = selectedItems.sumOf { it.totalFat.toDouble() }.toFloat()
+
+    HealthCard(contentPadding = 14.dp) {
+        Text("识别结果与分量微调", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
+        Spacer(Modifier.height(4.dp))
+        Text(result.summary, fontSize = 12.sp, color = HealthColors.PrimaryGreenDeep)
+        Spacer(Modifier.height(10.dp))
+
+        // Target meal selector
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MealType.entries.forEach { meal ->
+                FilterChip(
+                    selected = selectedMealType == meal,
+                    onClick = { onSelectMealType(meal) },
+                    label = { Text(meal.label, fontSize = 12.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = HealthColors.PrimaryGreen,
+                        selectedLabelColor = Color.White
+                    )
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        result.items.forEachIndexed { idx, item ->
+            if (idx > 0) {
+                HorizontalDivider(color = HealthColors.SubtleDivider, modifier = Modifier.padding(vertical = 8.dp))
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = item.selected,
+                        onCheckedChange = { onToggleItem(item.id) },
+                        colors = CheckboxDefaults.colors(checkedColor = HealthColors.PrimaryGreen)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = item.name,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HealthColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (item.brand.isNotBlank()) {
+                                Spacer(Modifier.width(5.dp))
+                                Surface(shape = RoundedCornerShape(6.dp), color = HealthColors.SoftGreenBg) {
+                                    Text(
+                                        item.brand,
+                                        fontSize = 10.sp,
+                                        color = HealthColors.PrimaryGreenDeep,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "碳水 ${FormatUtils.fmt1(item.totalCarbs)}g · 蛋白 ${FormatUtils.fmt1(item.totalProtein)}g · 脂肪 ${FormatUtils.fmt1(item.totalFat)}g",
+                            fontSize = 11.sp,
+                            color = HealthColors.TextSecondary
+                        )
+                        if (item.note.isNotBlank()) {
+                            Text(item.note, fontSize = 10.sp, color = HealthColors.TextMuted)
+                        }
+                    }
+                    Text(
+                        text = "${item.totalKcal.roundToInt()}千卡",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HealthColors.PrimaryGreenDeep
+                    )
+                }
+
+                // Weight Stepper Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 42.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("估算克重：", fontSize = 11.sp, color = HealthColors.TextSecondary)
+                    Surface(
+                        shape = CircleShape,
+                        color = HealthColors.SegmentedBg,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable { onAdjustGrams(item.id, (item.estimatedGrams - 20f).coerceAtLeast(10f)) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(AppIcons.Remove, contentDescription = "减克重", modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    Text(
+                        text = "${item.estimatedGrams.roundToInt()} g",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HealthColors.TextPrimary
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = HealthColors.SegmentedBg,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable { onAdjustGrams(item.id, item.estimatedGrams + 20f) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Add, contentDescription = "加克重", modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "${FormatUtils.fmt1(item.kcalPer100g)}千卡/100g",
+                        fontSize = 10.sp,
+                        color = HealthColors.TextMuted
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = HealthColors.SoftGreenBg,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "已选 ${selectedItems.size} 项 · 碳水 ${FormatUtils.fmt1(totalCarbs)}g / 蛋白 ${FormatUtils.fmt1(totalProtein)}g / 脂肪 ${FormatUtils.fmt1(totalFat)}g",
+                        fontSize = 11.sp,
+                        color = HealthColors.PrimaryGreenDeep
+                    )
+                }
+                Text(
+                    text = "${totalKcal.roundToInt()} 千卡",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = HealthColors.PrimaryGreenDeep
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = onCommit,
+            enabled = selectedItems.isNotEmpty(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(24.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen)
+        ) {
+            Text(
+                text = "一键记入${selectedMealType.label}（${totalKcal.roundToInt()} 千卡）",
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun NutritionLabelResultSection(
+    result: NutritionLabelResult,
+    selectedMealType: MealType,
+    onSelectMealType: (MealType) -> Unit,
+    onSaveOnly: (NutritionLabelResult) -> Unit,
+    onSaveAndLog: (NutritionLabelResult) -> Unit
+) {
+    var productName by remember(result) { mutableStateOf(result.productName) }
+    var brand by remember(result) { mutableStateOf(result.brand) }
+    var category by remember(result) { mutableStateOf(result.category) }
+    var servingGrams by remember(result) { mutableStateOf(FormatUtils.fmt1(result.servingGrams)) }
+    var kcal by remember(result) { mutableStateOf(FormatUtils.fmt1(result.kcalPer100g)) }
+    var carbs by remember(result) { mutableStateOf(FormatUtils.fmt1(result.carbsPer100g)) }
+    var protein by remember(result) { mutableStateOf(FormatUtils.fmt1(result.proteinPer100g)) }
+    var fat by remember(result) { mutableStateOf(FormatUtils.fmt1(result.fatPer100g)) }
+    var fiber by remember(result) { mutableStateOf(FormatUtils.fmt1(result.fiberPer100g)) }
+    var sodiumMg by remember(result) { mutableStateOf(FormatUtils.fmt1(result.sodiumMgPer100g)) }
+
+    fun buildEdited(): NutritionLabelResult {
+        val naMg = sodiumMg.toFloatOrNull()?.coerceAtLeast(0f) ?: result.sodiumMgPer100g
+        return result.copy(
+            productName = productName.trim().ifBlank { "AI识别食品" },
+            brand = brand.trim(),
+            category = category,
+            servingGrams = servingGrams.toFloatOrNull()?.coerceIn(1f, 3000f) ?: 100f,
+            kcalPer100g = kcal.toFloatOrNull()?.coerceAtLeast(0f) ?: result.kcalPer100g,
+            carbsPer100g = carbs.toFloatOrNull()?.coerceAtLeast(0f) ?: result.carbsPer100g,
+            proteinPer100g = protein.toFloatOrNull()?.coerceAtLeast(0f) ?: result.proteinPer100g,
+            fatPer100g = fat.toFloatOrNull()?.coerceAtLeast(0f) ?: result.fatPer100g,
+            fiberPer100g = fiber.toFloatOrNull()?.coerceAtLeast(0f) ?: result.fiberPer100g,
+            sodiumMgPer100g = naMg,
+            mineralsPer100g = (naMg / 1000f).coerceAtLeast(result.mineralsPer100g)
+        )
+    }
+
+    HealthCard(contentPadding = 14.dp) {
+        Text("营养成分表识别结果（已统一至每100g）", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
+        Spacer(Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (result.convertedFromKj) {
+                Surface(shape = RoundedCornerShape(8.dp), color = HealthColors.SoftGreenBg) {
+                    Text(
+                        text = "已自动换算 ${FormatUtils.fmt1(result.rawEnergyValue)} kJ → 千卡",
+                        fontSize = 11.sp,
+                        color = HealthColors.PrimaryGreenDeep,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            if (result.normalizedFromServing) {
+                Surface(shape = RoundedCornerShape(8.dp), color = HealthColors.WaterSoftBg) {
+                    Text(
+                        text = "已按每份 ${FormatUtils.fmt1(result.servingGrams)}g 折算每100g",
+                        fontSize = 11.sp,
+                        color = HealthColors.WaterBlue,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+        if (result.notes.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(result.notes, fontSize = 11.sp, color = HealthColors.TextSecondary)
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = productName,
+                onValueChange = { productName = it },
+                label = { Text("食物名称") },
+                singleLine = true,
+                modifier = Modifier.weight(1.4f)
+            )
+            OutlinedTextField(
+                value = brand,
+                onValueChange = { brand = it },
+                label = { Text("品牌(选填)") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FoodCategory.entries.forEach { cat ->
+                FilterChip(
+                    selected = category == cat,
+                    onClick = { category = cat },
+                    label = { Text(cat.label, fontSize = 11.sp) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = kcal,
+                onValueChange = { kcal = it },
+                label = { Text("热量(千卡/100g)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = servingGrams,
+                onValueChange = { servingGrams = it },
+                label = { Text("单份克重(g)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+                value = carbs,
+                onValueChange = { carbs = it },
+                label = { Text("碳水g") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = protein,
+                onValueChange = { protein = it },
+                label = { Text("蛋白g") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = fat,
+                onValueChange = { fat = it },
+                label = { Text("脂肪g") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+                value = fiber,
+                onValueChange = { fiber = it },
+                label = { Text("膳食纤维g") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = sodiumMg,
+                onValueChange = { sodiumMg = it },
+                label = { Text("钠(mg/100g)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MealType.entries.forEach { meal ->
+                FilterChip(
+                    selected = selectedMealType == meal,
+                    onClick = { onSelectMealType(meal) },
+                    label = { Text(meal.label, fontSize = 11.sp) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = { onSaveOnly(buildEdited()) },
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(22.dp)
+            ) {
+                Text("仅存入食物库", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = { onSaveAndLog(buildEdited()) },
+                modifier = Modifier.weight(1.2f).height(46.dp),
+                shape = RoundedCornerShape(22.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen)
+            ) {
+                Text("存库并记入${selectedMealType.label}", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IngredientsResultSection(
+    result: IngredientsAnalysisResult,
+    onImportExtractedNutrition: () -> Unit
+) {
+    val gradeColor = when (result.grade) {
+        HealthGrade.GREEN -> HealthColors.PrimaryGreen
+        HealthGrade.YELLOW -> HealthColors.StatusOrange
+        HealthGrade.RED -> HealthColors.StatusRed
+    }
+    val gradeBg = when (result.grade) {
+        HealthGrade.GREEN -> HealthColors.SoftGreenBg
+        HealthGrade.YELLOW -> Color(0xFFFFF8E7)
+        HealthGrade.RED -> Color(0xFFFFF1F1)
+    }
+
+    HealthCard(contentPadding = 14.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(gradeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = result.healthScore.toString(),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = gradeColor
+                    )
+                    Text("分", fontSize = 10.sp, color = gradeColor)
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (result.brand.isNotBlank()) "${result.brand} · ${result.productName}" else result.productName,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = HealthColors.TextPrimary
+                )
+                Spacer(Modifier.height(4.dp))
+                Surface(shape = RoundedCornerShape(10.dp), color = gradeBg) {
+                    Text(
+                        text = result.grade.badgeText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = gradeColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        if (result.highlights.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text("配料亮点", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextSecondary)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                result.highlights.forEach { hl ->
+                    Surface(shape = RoundedCornerShape(10.dp), color = HealthColors.SoftGreenBg) {
+                        Text(
+                            text = "✓ $hl",
+                            fontSize = 11.sp,
+                            color = HealthColors.PrimaryGreenDeep,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (result.riskAlerts.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("重点风险提示", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextSecondary)
+            Spacer(Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                result.riskAlerts.forEach { risk ->
+                    val riskColor = when (risk.level) {
+                        "high" -> HealthColors.StatusRed
+                        "medium" -> HealthColors.StatusOrange
+                        else -> HealthColors.WaterBlue
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = riskColor.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, riskColor.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Surface(shape = RoundedCornerShape(6.dp), color = riskColor) {
+                                Text(
+                                    text = risk.tag,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = risk.detail,
+                                fontSize = 12.sp,
+                                color = HealthColors.TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (result.mainIngredients.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("主要配料排序（含量由高到低）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextSecondary)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                result.mainIngredients.forEachIndexed { idx, ing ->
+                    Surface(shape = RoundedCornerShape(8.dp), color = HealthColors.SegmentedBg) {
+                        Text(
+                            text = "${idx + 1}. $ing",
+                            fontSize = 11.sp,
+                            color = HealthColors.TextPrimary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = HealthColors.PageBg,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("配料总评", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
+                Text(result.ingredientSummary, fontSize = 12.sp, color = HealthColors.TextSecondary)
+                HorizontalDivider(color = HealthColors.SubtleDivider)
+                Text("食用建议", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HealthColors.PrimaryGreenDeep)
+                Text(result.advice, fontSize = 12.sp, color = HealthColors.TextPrimary)
+            }
+        }
+
+        if (result.extractedNutrition != null) {
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onImportExtractedNutrition,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(22.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen)
+            ) {
+                Icon(AppIcons.Receipt, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("已同步读出营养成分表 · 去建卡入库", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}

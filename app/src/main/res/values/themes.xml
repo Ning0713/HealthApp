@@ -1,0 +1,4 @@
+<resources>
+    <style name="Base.Theme.HealthApp" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.HealthApp" parent="Base.Theme.HealthApp" />
+</resources>
