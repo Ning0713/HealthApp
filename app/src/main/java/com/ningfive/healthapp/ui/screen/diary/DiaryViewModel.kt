@@ -263,6 +263,7 @@ class DiaryViewModel(private val container: AppContainer) : ViewModel() {
     fun toggleFavoriteFood(food: FoodItemEntity) {
         viewModelScope.launch {
             repo.toggleFavoriteFood(food.id, food.isFavorite)
+            messageFlow.value = if (!food.isFavorite) "已收藏「${food.name}」" else "已取消收藏「${food.name}」"
         }
     }
 

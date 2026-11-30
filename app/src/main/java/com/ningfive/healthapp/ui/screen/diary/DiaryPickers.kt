@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ningfive.healthapp.data.local.entity.DrinkType
@@ -68,6 +69,7 @@ import com.ningfive.healthapp.data.local.entity.MealType
 import com.ningfive.healthapp.data.local.entity.WaterLogEntity
 import com.ningfive.healthapp.domain.calculator.ExerciseAndFastingCalculator
 import com.ningfive.healthapp.domain.model.NutritionItemBreakdown
+import com.ningfive.healthapp.ui.components.FavoriteStarButton
 import com.ningfive.healthapp.ui.components.FoodPortionSheet
 import com.ningfive.healthapp.ui.components.NutritionStructureCard
 import com.ningfive.healthapp.ui.theme.FormatUtils
@@ -93,9 +95,13 @@ fun FoodPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("ALL") }
-    var pickedFood by remember { mutableStateOf<FoodItemEntity?>(null) }
+    var pickedFoodId by remember { mutableStateOf<Long?>(null) }
     var showQuickManual by remember { mutableStateOf(false) }
     var showCreateCustom by remember { mutableStateOf(false) }
+
+    val pickedFood = remember(foods, pickedFoodId) {
+        pickedFoodId?.let { id -> foods.firstOrNull { it.id == id } }
+    }
 
     val filteredFoods = remember(foods, query, selectedFilter) {
         foods.filter { f ->
@@ -153,18 +159,20 @@ fun FoodPickerSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = HealthColors.SoftGreenBg,
                     border = BorderStroke(1.dp, HealthColors.PrimaryGreen.copy(alpha = 0.4f)),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable { onOpenAiLabelScan() }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(AppIcons.PhotoCamera, contentDescription = null, tint = HealthColors.PrimaryGreenDeep, modifier = Modifier.size(14.dp))
@@ -173,35 +181,36 @@ fun FoodPickerSheet(
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = Color.White,
                     border = BorderStroke(1.dp, HealthColors.CardBorder),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable { showQuickManual = true }
                 ) {
-                    Text(
-                        "快捷记热量",
-                        fontSize = 12.sp,
-                        color = HealthColors.TextPrimary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    Box(
+                        modifier = Modifier.padding(horizontal = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("快捷记热量", fontSize = 12.sp, color = HealthColors.TextPrimary)
+                    }
                 }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = Color.White,
                     border = BorderStroke(1.dp, HealthColors.CardBorder),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable { showCreateCustom = true }
                 ) {
-                    Text(
-                        "+ 自定义食物",
-                        fontSize = 12.sp,
-                        color = HealthColors.PrimaryGreenDeep,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    Box(
+                        modifier = Modifier.padding(horizontal = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("+ 自定义食物", fontSize = 12.sp, color = HealthColors.PrimaryGreenDeep, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
 
@@ -260,27 +269,42 @@ fun FoodPickerSheet(
             ) {
                 items(filteredFoods, key = { it.id }) { food ->
                     val defaultKcal = food.kcalPer100g * (food.gramsPerUnit / 100f)
+                    val subtitleText = if (food.defaultUnitName == "100克" || (food.defaultUnitName == "克" && food.gramsPerUnit == 1f)) {
+                        "${FormatUtils.fmt1(food.kcalPer100g)}千卡/100g"
+                    } else {
+                        "${FormatUtils.fmt1(food.kcalPer100g)}千卡/100g · 1${food.defaultUnitName}(${FormatUtils.fmt1(food.gramsPerUnit)}g) ≈ ${FormatUtils.fmt1(defaultKcal)}千卡"
+                    }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Color.White,
                         border = BorderStroke(1.dp, HealthColors.CardBorder),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(68.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { pickedFood = food }
+                            .clickable { pickedFoodId = food.id }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.Center
+                            ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = food.name,
                                         fontSize = 15.sp,
+                                        lineHeight = 20.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = HealthColors.TextPrimary
+                                        color = HealthColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (food.brand.isNotBlank()) {
                                         Spacer(Modifier.width(6.dp))
@@ -289,10 +313,13 @@ fun FoodPickerSheet(
                                             color = HealthColors.WaterSoftBg
                                         ) {
                                             Text(
-                                                food.brand,
+                                                text = food.brand,
                                                 fontSize = 10.sp,
+                                                lineHeight = 13.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
                                                 color = HealthColors.WaterBlue,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
@@ -303,28 +330,32 @@ fun FoodPickerSheet(
                                             color = HealthColors.SoftGreenBg
                                         ) {
                                             Text(
-                                                "自建",
+                                                text = "自建",
                                                 fontSize = 10.sp,
+                                                lineHeight = 13.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
                                                 color = HealthColors.PrimaryGreenDeep,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
                                 }
-                                Spacer(Modifier.height(3.dp))
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "${FormatUtils.fmt1(food.kcalPer100g)}千卡/100g · 1${food.defaultUnitName}(${FormatUtils.fmt1(food.gramsPerUnit)}g) ≈ ${FormatUtils.fmt1(defaultKcal)}千卡",
+                                    text = subtitleText,
                                     fontSize = 11.sp,
-                                    color = HealthColors.TextSecondary
+                                    lineHeight = 15.sp,
+                                    color = HealthColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(onClick = { onToggleFavorite(food) }, modifier = Modifier.size(32.dp)) {
-                                Icon(
-                                    imageVector = if (food.isFavorite) Icons.Rounded.Star else AppIcons.StarBorder,
-                                    contentDescription = "收藏",
-                                    tint = if (food.isFavorite) HealthColors.StatusYellow else HealthColors.TextMuted
-                                )
-                            }
+                            Spacer(Modifier.width(6.dp))
+                            FavoriteStarButton(
+                                isFavorite = food.isFavorite,
+                                onClick = { onToggleFavorite(food) }
+                            )
                         }
                     }
                 }
@@ -338,10 +369,10 @@ fun FoodPickerSheet(
             initialDate = selectedDate,
             initialMealType = mealType,
             onToggleFavorite = { onToggleFavorite(f) },
-            onDismiss = { pickedFood = null },
+            onDismiss = { pickedFoodId = null },
             onConfirm = { date, meal, unit, amt, grams ->
                 onAddFromCatalog(date, meal, f, unit, amt, grams)
-                pickedFood = null
+                pickedFoodId = null
             }
         )
     }

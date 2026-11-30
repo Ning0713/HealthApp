@@ -1,6 +1,9 @@
 package com.ningfive.healthapp.ui.components
 
 import com.ningfive.healthapp.ui.theme.AppIcons
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -244,13 +248,11 @@ fun FoodPortionSheet(
                                 )
                             }
                         }
-                        IconButton(onClick = onToggleFavorite) {
-                            Icon(
-                                imageVector = if (food.isFavorite) Icons.Rounded.Star else AppIcons.StarBorder,
-                                contentDescription = "收藏",
-                                tint = if (food.isFavorite) HealthColors.StatusYellow else HealthColors.TextMuted
-                            )
-                        }
+                        FavoriteStarButton(
+                            isFavorite = food.isFavorite,
+                            showLabel = true,
+                            onClick = onToggleFavorite
+                        )
                     }
 
                     Spacer(Modifier.height(12.dp))
@@ -505,6 +507,58 @@ fun FoodPortionSheet(
                 )
             }
             Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+fun FavoriteStarButton(
+    isFavorite: Boolean,
+    showLabel: Boolean = false,
+    onClick: () -> Unit
+) {
+    val starScale by animateFloatAsState(
+        targetValue = if (isFavorite) 1.15f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "favorite_star_scale"
+    )
+    val starGold = Color(0xFFFFA000)
+    val activeBg = Color(0xFFFFF4CC)
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (isFavorite) activeBg else Color.Transparent,
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (showLabel) 10.dp else 7.dp,
+                vertical = 6.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (isFavorite) Icons.Rounded.Star else AppIcons.StarBorder,
+                contentDescription = if (isFavorite) "已收藏" else "收藏",
+                tint = if (isFavorite) starGold else HealthColors.TextMuted,
+                modifier = Modifier
+                    .size(22.dp)
+                    .scale(starScale)
+            )
+            if (showLabel) {
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (isFavorite) "已收藏" else "收藏",
+                    fontSize = 12.sp,
+                    fontWeight = if (isFavorite) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isFavorite) starGold else HealthColors.TextSecondary
+                )
+            }
         }
     }
 }

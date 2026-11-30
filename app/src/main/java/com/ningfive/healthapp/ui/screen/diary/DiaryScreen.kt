@@ -308,18 +308,6 @@ fun DiaryScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (showQuickAddMenu) {
-                QuickAddActionChip("AI 拍照识热量", AppIcons.PhotoCamera, HealthColors.PrimaryGreenDeep) {
-                    showQuickAddMenu = false
-                    aiSheetRequest = AiScanMode.MEAL_CALORIE to defaultMealForCurrentHour()
-                }
-                QuickAddActionChip("AI 拍营养成分表", AppIcons.Receipt, HealthColors.PrimaryGreen) {
-                    showQuickAddMenu = false
-                    aiSheetRequest = AiScanMode.NUTRITION_LABEL to defaultMealForCurrentHour()
-                }
-                QuickAddActionChip("AI 拍配料表分析", AppIcons.Science, HealthColors.NutriMineralPurple) {
-                    showQuickAddMenu = false
-                    aiSheetRequest = AiScanMode.INGREDIENTS to defaultMealForCurrentHour()
-                }
                 QuickAddActionChip("记饮食热量", AppIcons.Restaurant, HealthColors.PrimaryGreen) {
                     showQuickAddMenu = false
                     showFoodPickerForMeal = defaultMealForCurrentHour()
@@ -431,17 +419,18 @@ fun DiaryScreen(
     }
 
     editingLogPair?.let { (log, food) ->
+        val liveFood = state.allFoods.firstOrNull { it.id == food.id } ?: food
         FoodPortionSheet(
-            food = food,
+            food = liveFood,
             initialDate = state.selectedDate,
             initialMealType = MealType.fromName(log.mealType),
             initialUnitName = log.unitName,
             initialAmount = log.amount,
             confirmButtonText = "保存修改",
-            onToggleFavorite = { if (food.id > 0) viewModel.toggleFavoriteFood(food) },
+            onToggleFavorite = { if (liveFood.id > 0) viewModel.toggleFavoriteFood(liveFood) },
             onDismiss = { editingLogPair = null },
             onConfirm = { date, meal, unit, amt, grams ->
-                viewModel.updateFoodLogPortion(log, food, date, meal, unit, amt, grams)
+                viewModel.updateFoodLogPortion(log, liveFood, date, meal, unit, amt, grams)
                 editingLogPair = null
             }
         )
