@@ -431,4 +431,15 @@ object AppIcons {
             }
         }
     }
+
+    val TextFields: ImageVector by lazy {
+        icon("TextFields") {
+            strokePath(this) {
+                moveTo(3f, 6f); lineTo(15f, 6f)
+                moveTo(9f, 6f); lineTo(9f, 19f)
+                moveTo(13f, 11.5f); lineTo(21f, 11.5f)
+                moveTo(17f, 11.5f); lineTo(17f, 19f)
+            }
+        }
+    }
 }

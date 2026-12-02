@@ -75,7 +75,7 @@ class WorkoutImporterAndBackupTest {
     @Test
     fun backupJsonRoundTripPreservesSixDimensionNutrientsAndSettings() {
         val payload = HealthBackupPayload(
-            settings = UserProfileSettings(nickname = "测试用户", dailyWaterGoalMl = 2400),
+            settings = UserProfileSettings(nickname = "测试用户", dailyWaterGoalMl = 2400, appFontScale = 1.15f),
             foodLogs = listOf(
                 FoodLogEntity(
                     date = "2026-11-28",
@@ -102,6 +102,9 @@ class WorkoutImporterAndBackupTest {
 
         assertEquals("测试用户", decoded.settings.nickname)
         assertEquals(2400, decoded.settings.dailyWaterGoalMl)
+        assertEquals(1.15f, decoded.settings.appFontScale, 0.001f)
+        assertEquals(0.80f, UserProfileSettings.clampFontScale(0.30f), 0.001f)
+        assertEquals(1.30f, UserProfileSettings.clampFontScale(2.50f), 0.001f)
         assertEquals(1, decoded.foodLogs.size)
         assertEquals(0.27f, decoded.foodLogs.first().minerals, 0.001f)
         assertEquals(0.02f, decoded.foodLogs.first().vitamins, 0.001f)

@@ -46,6 +46,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -55,8 +57,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,11 +74,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -112,6 +118,7 @@ fun ProfileScreen(
     var showPlanSheet by remember { mutableStateOf(false) }
     var showAiConfigSheet by remember { mutableStateOf(false) }
     var showWaterPrefDialog by remember { mutableStateOf(false) }
+    var showFontScaleSheet by remember { mutableStateOf(false) }
     var showCustomLibraryDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(openAiConfigSignal) {
@@ -421,6 +428,16 @@ fun ProfileScreen(
                     )
                     HorizontalDivider(color = HealthColors.SubtleDivider, modifier = Modifier.padding(vertical = 10.dp))
 
+                    ProfileActionRow(
+                        icon = AppIcons.TextFields,
+                        iconTint = HealthColors.PrimaryGreenDeep,
+                        iconBg = HealthColors.SoftGreenBg,
+                        title = "应用内字体大小",
+                        subtitle = "当前 ${formatFontScaleLabel(settings.appFontScale)} · 支持微调与一键默认",
+                        onClick = { showFontScaleSheet = true }
+                    )
+                    HorizontalDivider(color = HealthColors.SubtleDivider, modifier = Modifier.padding(vertical = 10.dp))
+
                     SettingSwitchRow(
                         title = "轻断食目标达成提醒",
                         subtitle = "到达计划结束时间发送本地通知",
@@ -674,6 +691,17 @@ fun ProfileScreen(
         )
     }
 
+    if (showFontScaleSheet) {
+        FontScaleSettingsSheet(
+            currentScale = settings.appFontScale,
+            onApplyScale = { newScale ->
+                viewModel.updateAppFontScale(newScale)
+                showFontScaleSheet = false
+            },
+            onDismiss = { showFontScaleSheet = false }
+        )
+    }
+
     if (showCustomLibraryDialog) {
         CustomLibrarySheet(
             customFoods = state.customFoods,
@@ -874,6 +902,237 @@ private fun ProfileActionRow(
             }
         }
         Icon(AppIcons.ChevronRight, contentDescription = null, tint = HealthColors.TextMuted)
+    }
+}
+
+private fun formatFontScaleLabel(scale: Float): String {
+    val pct = kotlin.math.round(UserProfileSettings.clampFontScale(scale) * 100f).toInt()
+    val tag = when {
+        pct < 95 -> "偏小"
+        pct == 100 -> "标准默认"
+        pct <= 105 -> "标准"
+        pct <= 115 -> "舒适偏大"
+        else -> "大号"
+    }
+    return "$tag · ${pct}%"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FontScaleSettingsSheet(
+    currentScale: Float,
+    onApplyScale: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var draftScale by remember(currentScale) {
+        mutableFloatStateOf(UserProfileSettings.clampFontScale(currentScale))
+    }
+    val pct = kotlin.math.round(draftScale * 100f).toInt()
+    val isDefault = pct == 100
+
+    // Compute accurate preview density by factoring out current applied scale first
+    val currentDensity = LocalDensity.current
+    val safeApplied = UserProfileSettings.clampFontScale(currentScale)
+    val baseSystemFontScale = (currentDensity.fontScale / safeApplied).coerceIn(0.65f, 1.80f)
+    val previewDensity = remember(currentDensity.density, baseSystemFontScale, draftScale) {
+        Density(
+            density = currentDensity.density,
+            fontScale = (baseSystemFontScale * draftScale).coerceIn(0.70f, 1.65f)
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = HealthColors.PageBg,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "应用内字体大小",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HealthColors.TextPrimary
+                    )
+                    Text(
+                        text = "自由适配不同机型屏幕与视觉习惯，仅影响本软件",
+                        fontSize = 11.sp,
+                        color = HealthColors.TextMuted
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                }
+            }
+
+            // Real-time preview card using previewDensity
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, HealthColors.CardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                CompositionLocalProvider(LocalDensity provides previewDensity) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "实时字号预览",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HealthColors.PrimaryGreenDeep
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = HealthColors.SoftGreenBg
+                            ) {
+                                Text(
+                                    text = formatFontScaleLabel(draftScale),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HealthColors.PrimaryGreenDeep,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = HealthColors.SubtleDivider)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "米村拌饭 · 石锅拌饭",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = HealthColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "1份 (420g) · 碳水82g 蛋白24g 脂肪20g",
+                                    fontSize = 12.sp,
+                                    color = HealthColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = "620",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HealthColors.PrimaryGreen
+                                )
+                                Text("+千卡", fontSize = 10.sp, color = HealthColors.PrimaryGreen)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick preset chips
+            val presets = listOf(
+                0.85f to "偏小 85%",
+                1.00f to "默认 100%",
+                1.10f to "偏大 110%",
+                1.20f to "大号 120%"
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                presets.forEach { (presetVal, label) ->
+                    val selected = kotlin.math.abs(draftScale - presetVal) < 0.025f
+                    FilterChip(
+                        selected = selected,
+                        onClick = { draftScale = presetVal },
+                        label = { Text(label, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            // Fine-grained 5% stepped slider (80% ~ 130%)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("A-", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextSecondary)
+                    Text(
+                        text = if (isDefault) "100%（系统默认比例）" else "${pct}%",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HealthColors.PrimaryGreenDeep
+                    )
+                    Text("A+", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
+                }
+                Slider(
+                    value = draftScale,
+                    onValueChange = { raw ->
+                        val stepped = (kotlin.math.round(raw * 20f) / 20f)
+                        draftScale = UserProfileSettings.clampFontScale(stepped)
+                    },
+                    valueRange = UserProfileSettings.MIN_APP_FONT_SCALE..UserProfileSettings.MAX_APP_FONT_SCALE,
+                    steps = 9,
+                    colors = SliderDefaults.colors(
+                        thumbColor = HealthColors.PrimaryGreen,
+                        activeTrackColor = HealthColors.PrimaryGreen,
+                        inactiveTrackColor = HealthColors.SegmentedBg
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onApplyScale(UserProfileSettings.DEFAULT_APP_FONT_SCALE) },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(22.dp)
+                ) {
+                    Text("一键恢复默认", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = { onApplyScale(draftScale) },
+                    modifier = Modifier.weight(1.2f).height(46.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen)
+                ) {
+                    Text("应用字号 (${pct}%)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+        }
     }
 }
 

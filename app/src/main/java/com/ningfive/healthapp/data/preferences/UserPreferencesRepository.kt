@@ -59,6 +59,7 @@ class UserPreferencesRepository(private val context: Context) {
         val CUSTOM_FASTING_HOURS = intPreferencesKey("custom_fasting_hours")
         val FASTING_REMINDER_ENABLED = booleanPreferencesKey("fasting_reminder_enabled")
         val WATER_REMINDER_ENABLED = booleanPreferencesKey("water_reminder_enabled")
+        val APP_FONT_SCALE = floatPreferencesKey("app_font_scale")
 
         val AI_PROVIDER_ID = stringPreferencesKey("ai_provider_id")
         val AI_BASE_URL = stringPreferencesKey("ai_base_url")
@@ -121,6 +122,9 @@ class UserPreferencesRepository(private val context: Context) {
             customFastingHours = prefs[Keys.CUSTOM_FASTING_HOURS] ?: 16,
             fastingReminderEnabled = prefs[Keys.FASTING_REMINDER_ENABLED] ?: true,
             waterReminderEnabled = prefs[Keys.WATER_REMINDER_ENABLED] ?: false,
+            appFontScale = UserProfileSettings.clampFontScale(
+                prefs[Keys.APP_FONT_SCALE] ?: UserProfileSettings.DEFAULT_APP_FONT_SCALE
+            ),
             aiVisionConfig = AiVisionConfig(
                 providerId = prefs[Keys.AI_PROVIDER_ID] ?: AiProviderPreset.DEEPSEEK.name,
                 baseUrl = prefs[Keys.AI_BASE_URL] ?: AiProviderPreset.DEEPSEEK.defaultBaseUrl,
@@ -164,6 +168,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.CUSTOM_FASTING_HOURS] = settings.customFastingHours
             prefs[Keys.FASTING_REMINDER_ENABLED] = settings.fastingReminderEnabled
             prefs[Keys.WATER_REMINDER_ENABLED] = settings.waterReminderEnabled
+            prefs[Keys.APP_FONT_SCALE] = UserProfileSettings.clampFontScale(settings.appFontScale)
 
             prefs[Keys.AI_PROVIDER_ID] = settings.aiVisionConfig.providerId
             prefs[Keys.AI_BASE_URL] = settings.aiVisionConfig.baseUrl
@@ -178,6 +183,12 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.AI_BASE_URL] = config.baseUrl.trim()
             prefs[Keys.AI_API_KEY] = config.apiKey.trim()
             prefs[Keys.AI_MODEL_NAME] = config.modelName.trim()
+        }
+    }
+
+    suspend fun updateAppFontScale(scale: Float) {
+        context.healthPrefsDataStore.edit { prefs ->
+            prefs[Keys.APP_FONT_SCALE] = UserProfileSettings.clampFontScale(scale)
         }
     }
 

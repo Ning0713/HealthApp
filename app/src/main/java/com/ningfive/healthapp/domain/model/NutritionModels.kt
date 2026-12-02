@@ -125,5 +125,15 @@ data class UserProfileSettings(
     val customFastingHours: Int = 16,
     val fastingReminderEnabled: Boolean = true,
     val waterReminderEnabled: Boolean = false,
+    val appFontScale: Float = DEFAULT_APP_FONT_SCALE,
     val aiVisionConfig: AiVisionConfig = AiVisionConfig()
-)
+) {
+    companion object {
+        const val MIN_APP_FONT_SCALE = 0.80f
+        const val MAX_APP_FONT_SCALE = 1.30f
+        const val DEFAULT_APP_FONT_SCALE = 1.00f
+
+        fun clampFontScale(raw: Float): Float =
+            raw.coerceIn(MIN_APP_FONT_SCALE, MAX_APP_FONT_SCALE)
+    }
+}

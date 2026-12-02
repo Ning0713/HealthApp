@@ -97,6 +97,24 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun updateAppFontScale(scale: Float) {
+        val stepped = (kotlin.math.round(scale * 20f) / 20f)
+        val clamped = UserProfileSettings.clampFontScale(stepped)
+        val pct = kotlin.math.round(clamped * 100f).toInt()
+        viewModelScope.launch {
+            prefs.updateAppFontScale(clamped)
+            transientState.update {
+                it.copy(
+                    statusMessage = if (pct == 100) {
+                        "已恢复默认字体大小（100%）"
+                    } else {
+                        "应用内字体大小已调整为 ${pct}%"
+                    }
+                )
+            }
+        }
+    }
+
     fun saveAiVisionConfig(config: AiVisionConfig) {
         viewModelScope.launch {
             prefs.updateAiVisionConfig(config)
