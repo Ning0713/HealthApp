@@ -1,15 +1,22 @@
 package com.ningfive.healthapp.data
 
 import com.ningfive.healthapp.data.ai.AiProviderPreset
+import com.ningfive.healthapp.data.ai.AiScanMode
 import com.ningfive.healthapp.data.ai.AiVisionConfig
 import com.ningfive.healthapp.data.ai.AiVisionResponseParser
 import com.ningfive.healthapp.data.ai.HealthGrade
+import com.ningfive.healthapp.data.ai.HttpCallResult
 import com.ningfive.healthapp.data.ai.OpenAiVisionClient
 import com.ningfive.healthapp.data.local.entity.ExerciseCategory
 import com.ningfive.healthapp.data.local.entity.FoodCategory
 import com.ningfive.healthapp.data.repository.BackupSerializer
 import com.ningfive.healthapp.data.repository.HealthBackupPayload
 import com.ningfive.healthapp.domain.model.UserProfileSettings
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -246,5 +253,245 @@ class AiVisionParserTest {
         assertEquals(ExerciseCategory.CARDIO, result.category)
         assertEquals(8.5f, result.metValue, 0.05f)
         assertTrue(result.note.contains("8.5"))
+    }
+
+    @Test
+    fun analyzeFoodByText_autoRetriesWhenReasoningExhaustsMaxTokens() = runTest {
+        val capturedPayloads = mutableListOf<String>()
+        val client = OpenAiVisionClient(
+            httpTransport = { _, _, body, _ ->
+                capturedPayloads += body
+                if (capturedPayloads.size == 1) {
+                    // Attempt 1: reasoning model hits finish_reason=length with empty content
+                    HttpCallResult(
+                        statusCode = 200,
+                        body = """
+                            {
+                              "choices": [
+                                {
+                                  "finish_reason": "length",
+                                  "message": {
+                                    "role": "assistant",
+                                    "content": "",
+                                    "reasoning_content": "让我仔细计算瑞幸生椰拿铁每100ml的碳水和脂肪..."
+                                  }
+                                }
+                              ]
+                            }
+                        """.trimIndent()
+                    )
+                } else {
+                    HttpCallResult(
+                        statusCode = 200,
+                        body = """
+                            {
+                              "choices": [
+                                {
+                                  "finish_reason": "stop",
+                                  "message": {
+                                    "role": "assistant",
+                                    "content": "{\"name\":\"生椰拿铁(大杯半糖)\",\"brand\":\"瑞幸咖啡\",\"category\":\"COFFEE_TEA\",\"kcalPer100g\":62.0,\"carbsPer100g\":7.5,\"proteinPer100g\":1.4,\"fatPer100g\":2.8,\"fiberPer100g\":0.2,\"mineralsPer100g\":0.08,\"vitaminsPer100g\":0.01,\"defaultUnitName\":\"杯\",\"gramsPerUnit\":450.0,\"aliases\":\"瑞幸,生椰拿铁\",\"note\":\"按450ml半糖冰生椰拿铁估算\"}"
+                                  }
+                                }
+                              ]
+                            }
+                        """.trimIndent()
+                    )
+                }
+            },
+            retryDelayMs = 0L
+        )
+        val config = AiVisionConfig(
+            providerId = AiProviderPreset.DEEPSEEK.name,
+            baseUrl = "https://api.deepseek.com",
+            apiKey = "sk-test-key",
+            modelName = "deepseek-flash"
+        )
+
+        val result = client.analyzeFoodByText(config, "瑞幸生椰拿铁半糖大杯")
+        assertTrue("Expected retry to succeed, got ${result.exceptionOrNull()}", result.isSuccess)
+        assertEquals(2, capturedPayloads.size)
+
+        val firstJson = Json.parseToJsonElement(capturedPayloads[0]).jsonObject
+        val secondJson = Json.parseToJsonElement(capturedPayloads[1]).jsonObject
+        assertEquals(4096, firstJson["max_tokens"]?.jsonPrimitive?.int)
+        assertEquals(8192, secondJson["max_tokens"]?.jsonPrimitive?.int)
+        assertNotNull("Expected retry to include thinking disabled hint for DeepSeek", secondJson["thinking"])
+        assertEquals("生椰拿铁(大杯半糖)", result.getOrThrow().name)
+    }
+
+    @Test
+    fun analyzeImage_ingredients_downgradesUnsupportedThinkingParamAndRecovers() = runTest {
+        val capturedPayloads = mutableListOf<String>()
+        val client = OpenAiVisionClient(
+            httpTransport = { _, _, body, _ ->
+                capturedPayloads += body
+                when (capturedPayloads.size) {
+                    1 -> HttpCallResult(
+                        statusCode = 200,
+                        body = """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":null}}]}"""
+                    )
+                    2 -> {
+                        // Simulate relay rejecting `thinking` parameter on retry
+                        HttpCallResult(
+                            statusCode = 400,
+                            body = """{"error":{"message":"Unknown field: thinking is not supported"}}"""
+                        )
+                    }
+                    else -> HttpCallResult(
+                        statusCode = 200,
+                        body = """
+                            {
+                              "choices": [
+                                {
+                                  "finish_reason": "stop",
+                                  "message": {
+                                    "role": "assistant",
+                                    "content": [
+                                      {"type": "thinking", "thinking": "分析配料中"},
+                                      {"type": "output_text", "text": {"value": "{\"productName\":\"无糖苏打水\",\"brand\":\"\",\"healthScore\":92,\"grade\":\"GREEN\",\"highlights\":[\"零糖零卡\"],\"riskAlerts\":[],\"mainIngredients\":[\"水\",\"碳酸氢钠\"],\"ingredientSummary\":\"配料极简干净\",\"advice\":\"减脂期可放心饮用\",\"extractedNutrition\":null}"}}
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                        """.trimIndent()
+                    )
+                }
+            },
+            retryDelayMs = 0L
+        )
+        val config = AiVisionConfig(
+            providerId = AiProviderPreset.DEEPSEEK.name,
+            baseUrl = "https://api.deepseek.com",
+            apiKey = "sk-test-key",
+            modelName = "deepseek-flash"
+        )
+
+        val raw = client.analyzeImage(config, AiScanMode.INGREDIENTS, "data:image/jpeg;base64,AAAA")
+        assertTrue("Expected compat downgrade recovery, got ${raw.exceptionOrNull()}", raw.isSuccess)
+        assertEquals(3, capturedPayloads.size)
+        val thirdJson = Json.parseToJsonElement(capturedPayloads[2]).jsonObject
+        assertFalse("Thinking param should have been stripped after HTTP 400", thirdJson.containsKey("thinking"))
+
+        val parsed = AiVisionResponseParser.parseIngredientsResult(raw.getOrThrow())
+        assertEquals("无糖苏打水", parsed.productName)
+        assertEquals(92, parsed.healthScore)
+        assertEquals(HealthGrade.GREEN, parsed.grade)
+    }
+
+    @Test
+    fun analyzeExerciseByText_salvagesValidJsonFromReasoningContentWhenContentStaysNull() = runTest {
+        val client = OpenAiVisionClient(
+            httpTransport = { _, _, _, _ ->
+                HttpCallResult(
+                    statusCode = 200,
+                    body = """
+                        {
+                          "choices": [
+                            {
+                              "finish_reason": "stop",
+                              "message": {
+                                "role": "assistant",
+                                "content": null,
+                                "reasoning_content": "评估羽毛球双打强度，最终输出：{\"name\":\"羽毛球双打\",\"category\":\"BALL\",\"metValue\":5.8,\"note\":\"双打中等强度有氧对抗\"}"
+                              }
+                            }
+                          ]
+                        }
+                    """.trimIndent()
+                )
+            },
+            retryDelayMs = 0L
+        )
+        val config = AiVisionConfig(
+            providerId = AiProviderPreset.CUSTOM.name,
+            baseUrl = "https://relay.example.com/v1",
+            apiKey = "sk-test-key",
+            modelName = "custom-reasoning-model"
+        )
+
+        val result = client.analyzeExerciseByText(config, "羽毛球双打")
+        assertTrue("Expected salvage from reasoning_content, got ${result.exceptionOrNull()}", result.isSuccess)
+        assertEquals("羽毛球双打", result.getOrThrow().name)
+        assertEquals(ExerciseCategory.BALL, result.getOrThrow().category)
+        assertEquals(5.8f, result.getOrThrow().metValue, 0.05f)
+    }
+
+    @Test
+    fun extractChatResponse_handlesAccidentalSseStreamAndPreservesSpaces() {
+        val client = OpenAiVisionClient()
+        val sseBody = """
+            data: {"choices":[{"delta":{"content":"{\"name\":"}}]}
+            data: {"choices":[{"delta":{"content":"\"Coca"}}]}
+            data: {"choices":[{"delta":{"content":" "}}]}
+            data: {"choices":[{"delta":{"content":"Cola Zero\",\"kcalPer100g\":0.0}"}}]}
+            data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+            data: [DONE]
+        """.trimIndent()
+
+        val extracted = client.extractChatResponse(sseBody)
+        assertEquals("stop", extracted.finishReason)
+        val parsed = AiVisionResponseParser.parseGeneratedFoodResult(extracted.content)
+        assertEquals("Coca Cola Zero", parsed.name)
+        assertEquals(0.0f, parsed.kcalPer100g, 0.01f)
+    }
+
+    @Test
+    fun lowTokenCapModel_glm4vFlash_staysWithin1024Limit() {
+        val client = OpenAiVisionClient()
+        assertTrue(client.isLowTokenCapModel("glm-4v-flash"))
+        assertEquals(1024, client.resolveInitialMaxTokens("glm-4v-flash"))
+        assertEquals(1024, client.resolveRetryMaxTokens("glm-4v-flash", 1024))
+        assertEquals(4096, client.resolveInitialMaxTokens("deepseek-flash"))
+        assertEquals(8192, client.resolveRetryMaxTokens("deepseek-flash", 4096))
+    }
+
+    @Test
+    fun extractJsonObject_handlesOrphanCloseThinkTagProseBracesAndTrailingComma() {
+        val raw = """
+            思考：这里提到的 {100g} 是基准单位。</think>
+            好的，分析结果（注：{仅供参考}）：
+            {
+              "name": "烤鸡胸肉",
+              "category": "MEAT_EGG",
+              "kcalPer100g": 133.0,
+              "carbsPer100g": 1.2,
+              "proteinPer100g": 27.5,
+              "fatPer100g": 2.1,
+              "defaultUnitName": "块",
+              "gramsPerUnit": 120.0,
+            }
+        """.trimIndent()
+
+        val parsed = AiVisionResponseParser.parseGeneratedFoodResult(raw)
+        assertEquals("烤鸡胸肉", parsed.name)
+        assertEquals(133.0f, parsed.kcalPer100g, 0.1f)
+        assertEquals(120.0f, parsed.gramsPerUnit, 0.1f)
+    }
+
+    @Test
+    fun safetyFilterFinishReason_reportsActionableMessageWithoutEmptyTextError() = runTest {
+        var calls = 0
+        val client = OpenAiVisionClient(
+            httpTransport = { _, _, _, _ ->
+                calls++
+                HttpCallResult(
+                    statusCode = 200,
+                    body = """{"choices":[{"finish_reason":"content_filter","message":{"role":"assistant","content":""}}]}"""
+                )
+            },
+            retryDelayMs = 0L
+        )
+        val config = AiVisionConfig(
+            baseUrl = "https://api.deepseek.com",
+            apiKey = "sk-test-key",
+            modelName = "deepseek-flash"
+        )
+
+        val res = client.analyzeImage(config, AiScanMode.INGREDIENTS, "data:image/jpeg;base64,AAAA")
+        assertTrue(res.isFailure)
+        assertEquals(1, calls)
+        assertTrue(res.exceptionOrNull()!!.message!!.contains("安全过滤"))
     }
 }

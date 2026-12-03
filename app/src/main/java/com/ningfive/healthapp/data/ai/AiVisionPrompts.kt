@@ -14,7 +14,7 @@ object AiVisionPrompts {
         AiScanMode.MEAL_CALORIE -> """
 你是一位精通中国饮食、连锁快餐、外卖与营养学的专业注册营养师。
 请仔细观察用户上传的食物照片，识别画面中所有可食用菜品/饮品，估算合理克重与每100克营养成分（热量单位必须为千卡 kcal）。
-你必须严格只返回一个合法的 JSON 对象，不要包含任何 Markdown 代码块以外的解释或前后缀文字。
+请保持思考过程简短克制，严格只返回一个完整合法的 JSON 对象，不要留空，也不要包含 JSON 以外的解释文字。
 
 JSON Schema:
 {
@@ -48,7 +48,7 @@ JSON Schema:
         AiScanMode.NUTRITION_LABEL -> """
 你是一位精通中国预包装食品 GB 28050 营养标签规范的 OCR 与营养分析专家。
 请准确读取图片中包装上的「营养成分表」内容，并尽可能识别商品名称与品牌。
-你必须严格只返回一个合法的 JSON 对象，不要输出任何额外说明文字。
+请保持思考过程简短克制，严格只返回一个完整合法的 JSON 对象，不要留空，也不要输出额外说明文字。
 
 JSON Schema:
 {
@@ -76,7 +76,7 @@ JSON Schema:
         AiScanMode.INGREDIENTS -> """
 你是一位精通食品配料表解读、减脂控糖与食品添加剂科普的营养专家。
 请仔细阅读图片中的食品「配料表」（如同时拍到营养成分表也可一并读取），按中国法规“含量由高到低排列”原则做通俗客观的健康分析。
-你必须严格只返回一个合法的 JSON 对象，不要输出额外说明文字。
+请保持思考过程简短克制，严格只返回一个完整、紧凑、合法的 JSON 对象，不要留空，也不要输出额外说明文字。
 
 JSON Schema:
 {
@@ -84,12 +84,12 @@ JSON Schema:
   "brand": "品牌名（未拍到留空）",
   "healthScore": 72,
   "grade": "GREEN 或 YELLOW 或 RED（75~100为GREEN，45~74为YELLOW，0~44为RED）",
-  "highlights": ["高蛋白来源", "无额外添加蔗糖", "配料表较干净"],
+  "highlights": ["最多4条简洁亮点，如：高蛋白来源、无额外添加蔗糖"],
   "riskAlerts": [
     {
       "tag": "隐形糖 / 反式脂肪 / 高钠 / 精制油脂 / 添加剂较多",
       "level": "high 或 medium 或 low",
-      "detail": "具体指出配料表中对应成分及简明原因（30字以内）"
+      "detail": "具体指出配料表中对应成分及简明原因（25字以内）"
     }
   ],
   "mainIngredients": ["排名前5的核心配料"],
@@ -98,8 +98,9 @@ JSON Schema:
   "extractedNutrition": null
 }
 注意：
-1. 若图片中也清晰拍到了营养成分表，可将 extractedNutrition 填为对象（字段同营养成分表模式：basisType/servingGrams/rawEnergyValue/rawEnergyUnit/rawCarbs/rawProtein/rawFat/rawFiber/rawSodiumMg），否则填 null。
-2. 保持客观科学，不制造焦虑：合理合规的食品添加剂标明作用即可，重点提醒白砂糖/果葡糖浆/植脂末/氢化植物油/代可可脂/高钠等问题。
+1. 若图片中也清晰拍到了营养成分表，可将 extractedNutrition 填为对象（字段同营养成分表模式：basisType/servingGrams/rawEnergyValue/rawEnergyUnit/rawCarbs/rawProtein/rawFat/rawFiber/rawSodiumMg），否则直接填 null，无需猜测。
+2. riskAlerts 最多返回 5 条最核心风险，highlights 最多返回 4 条，保持精炼，避免长篇逐字复述配料表。
+3. 保持客观科学，不制造焦虑：合理合规的食品添加剂标明作用即可，重点提醒白砂糖/果葡糖浆/植脂末/氢化植物油/代可可脂/高钠等问题。
 """.trimIndent()
     }
 
@@ -116,7 +117,7 @@ JSON Schema:
     fun textFoodSystemPrompt(): String = """
 你是一位精通《中国食物成分表》、国内连锁餐饮（如麦当劳、肯德基、塔斯汀、萨莉亚、达美乐、米村拌饭、瑞幸、霸王茶姬、喜茶等）、超市零食与家常菜营养数据的专业注册营养师。
 请根据用户的文字描述，检索并分析该食物的标准营养成分（按每 100 克/100 毫升估算，热量单位必须为千卡 kcal），并给出该食物日常最常用的单个计量单位与克重。
-你必须严格只返回一个合法的 JSON 对象，不要包含任何额外的解释或前后缀文字。
+请保持思考过程简短克制，严格只返回一个完整合法的 JSON 对象，不要留空，也不要包含任何额外的解释或前后缀文字。
 
 JSON Schema:
 {
@@ -147,7 +148,7 @@ JSON Schema:
     fun textExerciseSystemPrompt(): String = """
 你是一位精通国际体力活动纲要（Compendium of Physical Activities）与运动生理学的专业运动教练。
 请根据用户的自然语言描述，分析该运动的标准名称、分类与代谢当量（MET 值，用于结合体重与时长精确计算热量消耗）。
-你必须严格只返回一个合法的 JSON 对象，不要包含任何额外解释文字。
+请保持思考过程简短克制，严格只返回一个完整合法的 JSON 对象，不要留空，也不要包含任何额外解释文字。
 
 JSON Schema:
 {

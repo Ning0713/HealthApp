@@ -2,6 +2,7 @@ package com.ningfive.healthapp.data.ai
 
 import com.ningfive.healthapp.data.local.entity.ExerciseCategory
 import com.ningfive.healthapp.data.local.entity.FoodCategory
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -16,37 +17,150 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalSerializationApi::class)
 object AiVisionResponseParser {
 
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
+        allowTrailingComma = true
+    }
+
+    private val pairedThinkRegex = Regex("<(?:think|thought)>[\\s\\S]*?</(?:think|thought)>", RegexOption.IGNORE_CASE)
+    private val orphanCloseThinkRegex = Regex("</(?:think|thought)>", RegexOption.IGNORE_CASE)
+    private val codeFenceRegex = Regex("```(json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+
+    /**
+     * Strips `<think>...</think>` / `<thought>...</thought>` blocks (including orphan `</think>`
+     * when proxies omit the opening tag), Markdown ```json fences, and surrounding prose,
+     * returning a validated balanced `{ ... }` JSON object string.
+     */
+    fun extractJsonObject(rawText: String): String {
+        val cleaned = stripReasoningTags(rawText)
+        if (cleaned.isBlank()) {
+            throw IllegalArgumentException("模型仅输出了思考过程或空内容，未返回有效 JSON，请重试。")
+        }
+
+        // 1. Prefer valid JSON objects inside Markdown code fences (preferring ```json blocks)
+        val fencedBlocks = codeFenceRegex.findAll(cleaned).toList()
+        val orderedFences = fencedBlocks.sortedByDescending { it.groupValues[1].equals("json", ignoreCase = true) }
+        for (match in orderedFences) {
+            val block = match.groupValues[2].trim()
+            findFirstValidJsonObject(block)?.let { return it }
+        }
+
+        // 2. Scan all balanced `{ ... }` candidates in cleaned text and pick the first valid JsonObject
+        findFirstValidJsonObject(cleaned)?.let { return it }
+
+        // 3. Distinguish missing JSON vs truncated JSON for clearer error diagnostics
+        val start = cleaned.indexOf('{')
+        if (start < 0) {
+            throw IllegalArgumentException("模型未返回有效 JSON 内容，请重试或切换支持结构化输出的模型。")
+        }
+        throw IllegalArgumentException("AI 返回的 JSON 结构不完整（可能因输出长度截断），请重试。")
     }
 
     /**
-     * Strips `<think>...</think>` blocks, Markdown ```json fences, and surrounding prose,
-     * returning the outermost balanced `{ ... }` JSON object string.
+     * Returns a validated balanced JSON object string if present, or null when the text is blank,
+     * thinking-only, plain prose, or truncated mid-JSON.
      */
-    fun extractJsonObject(rawText: String): String {
-        var cleaned = rawText
-            .replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "")
-            .trim()
+    fun tryExtractValidJsonObject(rawText: String): String? =
+        runCatching { extractJsonObject(rawText) }.getOrNull()
 
-        val fenceMatch = Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE).find(cleaned)
-        if (fenceMatch != null) {
-            cleaned = fenceMatch.groupValues[1].trim()
+    /**
+     * Checks whether [rawText] contains a valid parseable JSON object (or JSON array when
+     * [allowTopLevelArray] is true, e.g., meal item arrays).
+     */
+    fun hasValidJsonPayload(rawText: String, allowTopLevelArray: Boolean = false): Boolean {
+        if (tryExtractValidJsonObject(rawText) != null) return true
+        if (!allowTopLevelArray) return false
+        val cleaned = stripReasoningTags(rawText)
+        val arrStart = cleaned.indexOf('[')
+        if (arrStart < 0) return false
+        val arrEnd = findBalancedEnd(cleaned, arrStart, '[', ']')
+        if (arrEnd <= arrStart) return false
+        val parsed = runCatching {
+            json.parseToJsonElement(cleaned.substring(arrStart, arrEnd + 1))
+        }.getOrNull()
+        return parsed is JsonArray && parsed.isNotEmpty()
+    }
+
+    /**
+     * Last-resort salvage for reasoning models/proxies that place the final JSON inside
+     * `reasoning_content` while leaving `message.content` blank. Picks the last valid
+     * balanced JSON object with at least [minKeys] top-level properties.
+     */
+    fun tryExtractLastValidJsonObject(rawText: String, minKeys: Int = 2): String? {
+        if (rawText.isBlank()) return null
+        val candidates = mutableListOf<String>()
+        codeFenceRegex.findAll(rawText).forEach { match ->
+            collectValidJsonObjects(match.groupValues[2], candidates)
         }
-
-        val start = cleaned.indexOf('{')
-        if (start < 0) {
-            throw IllegalArgumentException("模型未返回有效 JSON 内容，请重试或切换支持视觉识别的模型。")
+        collectValidJsonObjects(rawText, candidates)
+        return candidates.lastOrNull { candidate ->
+            val obj = runCatching { json.parseToJsonElement(candidate) as? JsonObject }.getOrNull()
+            obj != null && obj.size >= minKeys
         }
+    }
 
+    private fun stripReasoningTags(rawText: String): String {
+        var cleaned = rawText.replace(pairedThinkRegex, "").trim()
+        val lastOrphanClose = orphanCloseThinkRegex.findAll(cleaned).lastOrNull()
+        if (lastOrphanClose != null) {
+            val afterTag = cleaned.substring(lastOrphanClose.range.last + 1).trim()
+            if (afterTag.isNotBlank()) {
+                cleaned = afterTag
+            } else {
+                // Only thinking content preceded </think> with nothing after it
+                cleaned = ""
+            }
+        }
+        return cleaned
+    }
+
+    private fun findFirstValidJsonObject(text: String): String? {
+        var searchFrom = 0
+        while (searchFrom < text.length) {
+            val start = text.indexOf('{', searchFrom)
+            if (start < 0) return null
+            val end = findBalancedEnd(text, start, '{', '}')
+            if (end > start) {
+                val candidate = text.substring(start, end + 1)
+                val parsed = runCatching { json.parseToJsonElement(candidate) }.getOrNull()
+                if (parsed is JsonObject) {
+                    return candidate
+                }
+            }
+            searchFrom = start + 1
+        }
+        return null
+    }
+
+    private fun collectValidJsonObjects(text: String, out: MutableList<String>) {
+        var searchFrom = 0
+        while (searchFrom < text.length) {
+            val start = text.indexOf('{', searchFrom)
+            if (start < 0) return
+            val end = findBalancedEnd(text, start, '{', '}')
+            if (end > start) {
+                val candidate = text.substring(start, end + 1)
+                val parsed = runCatching { json.parseToJsonElement(candidate) }.getOrNull()
+                if (parsed is JsonObject) {
+                    out += candidate
+                    searchFrom = end + 1
+                    continue
+                }
+            }
+            searchFrom = start + 1
+        }
+    }
+
+    private fun findBalancedEnd(text: String, start: Int, openCh: Char, closeCh: Char): Int {
         var depth = 0
         var inString = false
         var escaped = false
-        for (i in start until cleaned.length) {
-            val ch = cleaned[i]
+        for (i in start until text.length) {
+            val ch = text[i]
             if (inString) {
                 if (escaped) {
                     escaped = false
@@ -58,26 +172,37 @@ object AiVisionResponseParser {
             } else {
                 when (ch) {
                     '"' -> inString = true
-                    '{' -> depth++
-                    '}' -> {
+                    openCh -> depth++
+                    closeCh -> {
                         depth--
-                        if (depth == 0) {
-                            return cleaned.substring(start, i + 1)
-                        }
+                        if (depth == 0) return i
                     }
                 }
             }
         }
-        val lastBrace = cleaned.lastIndexOf('}')
-        if (lastBrace > start) {
-            return cleaned.substring(start, lastBrace + 1)
-        }
-        throw IllegalArgumentException("AI 返回的 JSON 结构不完整，请重试。")
+        return -1
     }
 
     fun parseMealResult(rawText: String): MealRecognitionResult {
-        val jsonStr = extractJsonObject(rawText)
-        val root = json.parseToJsonElement(jsonStr).jsonObject
+        val root = runCatching {
+            val jsonStr = extractJsonObject(rawText)
+            json.parseToJsonElement(jsonStr).jsonObject
+        }.getOrElse { firstErr ->
+            // Defensive fallback if model returned a bare JSON array of meal items `[ {...}, ... ]`
+            val cleaned = stripReasoningTags(rawText)
+            val arrStart = cleaned.indexOf('[')
+            val arrEnd = if (arrStart >= 0) findBalancedEnd(cleaned, arrStart, '[', ']') else -1
+            if (arrStart >= 0 && arrEnd > arrStart) {
+                val arrEl = runCatching { json.parseToJsonElement(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
+                if (arrEl is JsonArray) {
+                    JsonObject(mapOf("items" to arrEl))
+                } else {
+                    throw firstErr
+                }
+            } else {
+                throw firstErr
+            }
+        }
         val summary = root.str("summary").ifBlank { "已完成餐食热量与营养识别" }
         val itemsArray = root["items"] as? JsonArray ?: JsonArray(emptyList())
 
