@@ -3,6 +3,8 @@ package com.ningfive.healthapp.ui.screen.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.ningfive.healthapp.data.ai.AiGeneratedExerciseResult
+import com.ningfive.healthapp.data.ai.AiGeneratedFoodResult
 import com.ningfive.healthapp.data.ai.AiVisionConfig
 import com.ningfive.healthapp.data.local.db.FoodCatalogLoader
 import com.ningfive.healthapp.data.local.entity.ExerciseItemEntity
@@ -154,6 +156,12 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
     fun clearAiTestResult() {
         transientState.update { it.copy(aiTestSuccess = null, aiTestMessage = null) }
     }
+
+    suspend fun analyzeFoodByText(description: String): Result<AiGeneratedFoodResult> =
+        visionClient.analyzeFoodByText(uiState.value.settings.aiVisionConfig, description)
+
+    suspend fun analyzeExerciseByText(description: String): Result<AiGeneratedExerciseResult> =
+        visionClient.analyzeExerciseByText(uiState.value.settings.aiVisionConfig, description)
 
     fun checkForUpdates(currentVersionName: String) {
         if (transientState.value.isCheckingUpdate) return

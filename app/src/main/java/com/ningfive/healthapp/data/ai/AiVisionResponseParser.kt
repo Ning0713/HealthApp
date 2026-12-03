@@ -1,5 +1,6 @@
 package com.ningfive.healthapp.data.ai
 
+import com.ningfive.healthapp.data.local.entity.ExerciseCategory
 import com.ningfive.healthapp.data.local.entity.FoodCategory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -257,6 +258,77 @@ object AiVisionResponseParser {
         return FoodCategory.entries.firstOrNull {
             it.name == cleaned || it.label == raw.trim()
         } ?: fallback
+    }
+
+    private fun parseExerciseCategory(raw: String, fallback: ExerciseCategory): ExerciseCategory {
+        val cleaned = raw.trim().uppercase()
+        return ExerciseCategory.entries.firstOrNull {
+            it.name == cleaned || it.label == raw.trim()
+        } ?: fallback
+    }
+
+    fun parseGeneratedFoodResult(rawText: String): AiGeneratedFoodResult {
+        val jsonStr = extractJsonObject(rawText)
+        val root = json.parseToJsonElement(jsonStr).jsonObject
+
+        val name = root.str("name").ifBlank { root.str("productName") }.trim().take(50)
+        if (name.isBlank()) {
+            throw IllegalArgumentException("AI 未返回有效食物名称，请换一种更具体的描述重试。")
+        }
+
+        val carbs = (root.num("carbsPer100g") ?: 0f).coerceAtLeast(0f)
+        val protein = (root.num("proteinPer100g") ?: 0f).coerceAtLeast(0f)
+        val fat = (root.num("fatPer100g") ?: 0f).coerceAtLeast(0f)
+        val fiber = (root.num("fiberPer100g") ?: 0f).coerceAtLeast(0f)
+        val minerals = (root.num("mineralsPer100g") ?: 0.3f).coerceIn(0f, 30f)
+        val vitamins = (root.num("vitaminsPer100g") ?: 0.03f).coerceIn(0f, 5f)
+
+        val rawKcal = root.num("kcalPer100g") ?: 0f
+        val energyUnit = root.str("energyUnit").lowercase()
+        val resolvedKcal = when {
+            rawKcal > 0f && (energyUnit.contains("kj") || energyUnit.contains("千焦")) -> rawKcal / 4.184f
+            rawKcal > 960f -> rawKcal / 4.184f // Defensive guard if model accidentally returned kJ (>900 max pure fat)
+            rawKcal > 0f -> rawKcal
+            else -> carbs * 4f + protein * 4f + fat * 9f
+        }
+
+        val brand = root.str("brand").trim().take(30)
+        val unitName = root.str("defaultUnitName").ifBlank { root.str("unitName") }.trim().ifBlank { "份" }.take(10)
+        val gramsPerUnit = (root.num("gramsPerUnit") ?: 100f).coerceIn(1f, 3000f)
+
+        return AiGeneratedFoodResult(
+            name = name,
+            brand = brand,
+            category = parseCategory(root.str("category"), FoodCategory.HOME_DISH),
+            kcalPer100g = round1(resolvedKcal.coerceAtLeast(0f)),
+            carbsPer100g = round1(carbs),
+            proteinPer100g = round1(protein),
+            fatPer100g = round1(fat),
+            fiberPer100g = round1(fiber),
+            mineralsPer100g = round2(minerals),
+            vitaminsPer100g = round2(vitamins),
+            defaultUnitName = unitName,
+            gramsPerUnit = round1(gramsPerUnit),
+            aliases = root.str("aliases").trim().take(120),
+            note = root.str("note").trim().take(120)
+        )
+    }
+
+    fun parseGeneratedExerciseResult(rawText: String): AiGeneratedExerciseResult {
+        val jsonStr = extractJsonObject(rawText)
+        val root = json.parseToJsonElement(jsonStr).jsonObject
+
+        val name = root.str("name").trim().take(40)
+        if (name.isBlank()) {
+            throw IllegalArgumentException("AI 未返回有效运动名称，请补充更具体的运动描述重试。")
+        }
+        val met = (root.num("metValue") ?: root.num("met") ?: 5.0f).coerceIn(1.0f, 22.0f)
+        return AiGeneratedExerciseResult(
+            name = name,
+            category = parseExerciseCategory(root.str("category"), ExerciseCategory.CARDIO),
+            metValue = round1(met),
+            note = root.str("note").trim().take(120)
+        )
     }
 
     private fun JsonObject.str(key: String): String {

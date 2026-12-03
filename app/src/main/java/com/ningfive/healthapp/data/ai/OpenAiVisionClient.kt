@@ -78,6 +78,66 @@ class OpenAiVisionClient {
         executeChatRequest(config, payload.toString(), readTimeoutMs = 50_000)
     }
 
+    suspend fun analyzeText(
+        config: AiVisionConfig,
+        systemPrompt: String,
+        userPrompt: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!config.isConfigured) {
+            return@withContext Result.failure(
+                IllegalStateException("尚未配置 AI API Key，请先前往「我的 → AI 视觉识图接口」填入密钥。")
+            )
+        }
+        val payload = buildJsonObject {
+            put("model", config.modelName.trim())
+            put("temperature", 0.2)
+            put("max_tokens", 1000)
+            putJsonArray("messages") {
+                addJsonObject {
+                    put("role", "system")
+                    put("content", systemPrompt)
+                }
+                addJsonObject {
+                    put("role", "user")
+                    put("content", userPrompt)
+                }
+            }
+        }
+        executeChatRequest(config, payload.toString(), readTimeoutMs = 35_000)
+    }
+
+    suspend fun analyzeFoodByText(
+        config: AiVisionConfig,
+        description: String
+    ): Result<AiGeneratedFoodResult> {
+        if (description.trim().isBlank()) {
+            return Result.failure(IllegalArgumentException("请输入要分析的食物描述"))
+        }
+        return analyzeText(
+            config = config,
+            systemPrompt = AiVisionPrompts.textFoodSystemPrompt(),
+            userPrompt = AiVisionPrompts.textFoodUserPrompt(description)
+        ).mapCatching { raw ->
+            AiVisionResponseParser.parseGeneratedFoodResult(raw)
+        }
+    }
+
+    suspend fun analyzeExerciseByText(
+        config: AiVisionConfig,
+        description: String
+    ): Result<AiGeneratedExerciseResult> {
+        if (description.trim().isBlank()) {
+            return Result.failure(IllegalArgumentException("请输入要分析的运动描述"))
+        }
+        return analyzeText(
+            config = config,
+            systemPrompt = AiVisionPrompts.textExerciseSystemPrompt(),
+            userPrompt = AiVisionPrompts.textExerciseUserPrompt(description)
+        ).mapCatching { raw ->
+            AiVisionResponseParser.parseGeneratedExerciseResult(raw)
+        }
+    }
+
     suspend fun testConnection(config: AiVisionConfig): Result<String> = withContext(Dispatchers.IO) {
         if (!config.isConfigured) {
             return@withContext Result.failure(

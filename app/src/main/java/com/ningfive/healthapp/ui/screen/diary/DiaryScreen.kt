@@ -386,6 +386,12 @@ fun DiaryScreen(
             foods = state.allFoods,
             selectedDate = state.selectedDate,
             mealType = targetMeal,
+            aiConfig = state.settings.aiVisionConfig,
+            onAnalyzeFoodByText = viewModel::analyzeFoodByText,
+            onOpenAiSettings = {
+                showFoodPickerForMeal = null
+                onNavigateToAiConfig()
+            },
             onOpenAiLabelScan = {
                 showFoodPickerForMeal = null
                 aiSheetRequest = AiScanMode.NUTRITION_LABEL to targetMeal
@@ -399,8 +405,8 @@ fun DiaryScreen(
                 viewModel.addQuickManualFood(date, meal, name, kcal, c, p, f, fib, min, vit)
                 showFoodPickerForMeal = null
             },
-            onCreateCustomFood = { name, cat, kcal, c, p, f, fib, min, vit, unit, g ->
-                viewModel.createCustomFood(name, cat, kcal, c, p, f, fib, min, vit, unit, g)
+            onSaveCustomFood = { item ->
+                viewModel.saveCustomFoodEntity(item)
             },
             onDismiss = { showFoodPickerForMeal = null }
         )
@@ -440,13 +446,19 @@ fun DiaryScreen(
         ExercisePickerSheet(
             exercises = state.allExercises,
             weightKg = state.latestWeightKg,
+            aiConfig = state.settings.aiVisionConfig,
+            onAnalyzeExerciseByText = viewModel::analyzeExerciseByText,
+            onOpenAiSettings = {
+                showExercisePicker = false
+                onNavigateToAiConfig()
+            },
             onDismiss = { showExercisePicker = false },
             onConfirm = { item, name, minutes, kcal, note ->
                 viewModel.addExerciseLog(state.selectedDate, item, name, minutes, kcal, note)
                 showExercisePicker = false
             },
-            onCreateCustom = { name, cat, met ->
-                viewModel.createCustomExercise(name, cat, met)
+            onSaveCustomExercise = { item ->
+                viewModel.saveCustomExerciseEntity(item)
             }
         )
     }

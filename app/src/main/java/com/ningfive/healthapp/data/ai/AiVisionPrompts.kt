@@ -7,6 +7,9 @@ object AiVisionPrompts {
             "SNACK_NUT(零食坚果), DRINK(饮品), HOME_DISH(家常菜), OIL_SAUCE(油脂调味), " +
             "CHAIN_FAST_FOOD(连锁快餐), COFFEE_TEA(现制茶饮), CONVENIENCE_TAKEOUT(便利店/外卖)"
 
+    private const val EXERCISE_CATEGORY_ENUM_HINT =
+        "CARDIO(有氧运动), STRENGTH(力量训练), BALL(球类运动), HOME(居家健身), DAILY(日常活动)"
+
     fun systemPromptFor(mode: AiScanMode): String = when (mode) {
         AiScanMode.MEAL_CALORIE -> """
 你是一位精通中国饮食、连锁快餐、外卖与营养学的专业注册营养师。
@@ -109,4 +112,55 @@ JSON Schema:
         val trimmedHint = userHint.trim()
         return if (trimmedHint.isBlank()) base else "$base\n用户补充说明：$trimmedHint"
     }
+
+    fun textFoodSystemPrompt(): String = """
+你是一位精通《中国食物成分表》、国内连锁餐饮（如麦当劳、肯德基、塔斯汀、萨莉亚、达美乐、米村拌饭、瑞幸、霸王茶姬、喜茶等）、超市零食与家常菜营养数据的专业注册营养师。
+请根据用户的文字描述，检索并分析该食物的标准营养成分（按每 100 克/100 毫升估算，热量单位必须为千卡 kcal），并给出该食物日常最常用的单个计量单位与克重。
+你必须严格只返回一个合法的 JSON 对象，不要包含任何额外的解释或前后缀文字。
+
+JSON Schema:
+{
+  "name": "规范、简洁的食物名称（中文，20字以内，例如：桂馥兰香(大杯无糖) / 番茄牛腩盖浇饭）",
+  "brand": "品牌名（如 霸王茶姬 / 山姆 / 麦当劳；无明确品牌则留空字符串）",
+  "category": "必须是以下枚举之一：$CATEGORY_ENUM_HINT",
+  "kcalPer100g": 168.0,
+  "carbsPer100g": 22.5,
+  "proteinPer100g": 8.4,
+  "fatPer100g": 5.0,
+  "fiberPer100g": 1.4,
+  "mineralsPer100g": 0.45,
+  "vitaminsPer100g": 0.04,
+  "defaultUnitName": "杯/碗/个/份/块/袋/瓶",
+  "gramsPerUnit": 250.0,
+  "aliases": "逗号分隔的常见简称或检索关键词（如：霸王茶姬,桂花乌龙,奶茶）",
+  "note": "一句话说明热量来源或规格换算依据（中文，40字以内）"
+}
+注意：
+1. 所有营养数值必须是每 100 克/100 毫升的非负数字，且 kcalPer100g 必须为千卡(kcal)而非千焦(kJ)。
+2. 若用户描述包含杯型、糖度、加料或份量（如“大杯少冰三分糖去奶盖”“整包85g”），请准确体现在每100g热量与 gramsPerUnit 中。
+3. mineralsPer100g 为矿物质总量估算（单位：克/100g，通常在 0.05~2.5 之间），vitaminsPer100g 为维生素总量估算（单位：克/100g，通常在 0.01~0.2 之间）。
+""".trimIndent()
+
+    fun textFoodUserPrompt(description: String): String =
+        "请根据以下描述分析食物的每100克六维营养与常用单位克重，严格输出 JSON：\n${description.trim()}"
+
+    fun textExerciseSystemPrompt(): String = """
+你是一位精通国际体力活动纲要（Compendium of Physical Activities）与运动生理学的专业运动教练。
+请根据用户的自然语言描述，分析该运动的标准名称、分类与代谢当量（MET 值，用于结合体重与时长精确计算热量消耗）。
+你必须严格只返回一个合法的 JSON 对象，不要包含任何额外解释文字。
+
+JSON Schema:
+{
+  "name": "简洁规范的中文运动名称（16字以内，例如：跑步机爬坡快走(坡度12) / 羽毛球双打）",
+  "category": "必须是以下枚举之一：$EXERCISE_CATEGORY_ENUM_HINT",
+  "metValue": 7.5,
+  "note": "一句话说明该强度对应的 MET 评估依据及参考耗卡感受（中文，45字以内）"
+}
+注意：
+1. metValue 必须为合理数字（范围 1.2 ~ 20.0），常见参考：散步 3.0~3.8、快走 4.5~5.5、坡度快走 6.5~8.5、慢跑 7.0~9.0、跳绳 8.8~11.0、力量训练 4.5~6.5、瑜伽 2.5~3.5、羽毛球 5.5~7.0、游泳 6.0~9.0。
+2. 若用户描述了速度、坡度、心率、负重或强度（如“轻松”“高强度HIIT”），请据实上下微调 metValue。
+""".trimIndent()
+
+    fun textExerciseUserPrompt(description: String): String =
+        "请根据以下描述分析该运动的分类与精确 MET 强度值，严格输出 JSON：\n${description.trim()}"
 }

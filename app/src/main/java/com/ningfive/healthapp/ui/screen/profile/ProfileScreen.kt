@@ -706,6 +706,13 @@ fun ProfileScreen(
         CustomLibrarySheet(
             customFoods = state.customFoods,
             customExercises = state.customExercises,
+            aiConfig = settings.aiVisionConfig,
+            onAnalyzeFoodByText = viewModel::analyzeFoodByText,
+            onAnalyzeExerciseByText = viewModel::analyzeExerciseByText,
+            onOpenAiSettings = {
+                showCustomLibraryDialog = false
+                showAiConfigSheet = true
+            },
             onSaveFood = viewModel::saveCustomFood,
             onDeleteFood = viewModel::deleteCustomFood,
             onSaveExercise = viewModel::saveCustomExercise,

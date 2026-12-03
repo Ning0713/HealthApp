@@ -60,6 +60,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ningfive.healthapp.data.ai.AiGeneratedExerciseResult
+import com.ningfive.healthapp.data.ai.AiGeneratedFoodResult
+import com.ningfive.healthapp.data.ai.AiVisionConfig
 import com.ningfive.healthapp.data.local.entity.DrinkType
 import com.ningfive.healthapp.data.local.entity.ExerciseCategory
 import com.ningfive.healthapp.data.local.entity.ExerciseItemEntity
@@ -69,6 +72,8 @@ import com.ningfive.healthapp.data.local.entity.MealType
 import com.ningfive.healthapp.data.local.entity.WaterLogEntity
 import com.ningfive.healthapp.domain.calculator.ExerciseAndFastingCalculator
 import com.ningfive.healthapp.domain.model.NutritionItemBreakdown
+import com.ningfive.healthapp.ui.components.CustomExerciseEditorDialog
+import com.ningfive.healthapp.ui.components.CustomFoodEditorDialog
 import com.ningfive.healthapp.ui.components.FavoriteStarButton
 import com.ningfive.healthapp.ui.components.FoodPortionSheet
 import com.ningfive.healthapp.ui.components.NutritionStructureCard
@@ -85,11 +90,14 @@ fun FoodPickerSheet(
     foods: List<FoodItemEntity>,
     selectedDate: LocalDate,
     mealType: MealType,
+    aiConfig: AiVisionConfig = AiVisionConfig(),
+    onAnalyzeFoodByText: suspend (String) -> Result<AiGeneratedFoodResult> = { Result.failure(IllegalStateException("未配置 AI")) },
+    onOpenAiSettings: () -> Unit = {},
     onOpenAiLabelScan: () -> Unit = {},
     onToggleFavorite: (FoodItemEntity) -> Unit,
     onAddFromCatalog: (LocalDate, MealType, FoodItemEntity, String, Float, Float) -> Unit,
     onAddQuickManual: (LocalDate, MealType, String, Float, Float, Float, Float, Float, Float, Float) -> Unit,
-    onCreateCustomFood: (String, FoodCategory, Float, Float, Float, Float, Float, Float, Float, String, Float) -> Unit,
+    onSaveCustomFood: (FoodItemEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -98,6 +106,7 @@ fun FoodPickerSheet(
     var pickedFoodId by remember { mutableStateOf<Long?>(null) }
     var showQuickManual by remember { mutableStateOf(false) }
     var showCreateCustom by remember { mutableStateOf(false) }
+    var aiPrefillQuery by remember { mutableStateOf("") }
 
     val pickedFood = remember(foods, pickedFoodId) {
         pickedFoodId?.let { id -> foods.firstOrNull { it.id == id } }
@@ -182,6 +191,27 @@ fun FoodPickerSheet(
                 }
                 Surface(
                     shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFFF3F0FF),
+                    border = BorderStroke(1.dp, HealthColors.NutriMineralPurple.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            aiPrefillQuery = query.trim()
+                            showCreateCustom = true
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(AppIcons.Sparkle, contentDescription = null, tint = HealthColors.NutriMineralPurple, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI 文字建卡", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = HealthColors.NutriMineralPurple)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
                     color = Color.White,
                     border = BorderStroke(1.dp, HealthColors.CardBorder),
                     modifier = Modifier
@@ -203,7 +233,10 @@ fun FoodPickerSheet(
                     modifier = Modifier
                         .height(32.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { showCreateCustom = true }
+                        .clickable {
+                            aiPrefillQuery = ""
+                            showCreateCustom = true
+                        }
                 ) {
                     Box(
                         modifier = Modifier.padding(horizontal = 11.dp),
@@ -359,6 +392,49 @@ fun FoodPickerSheet(
                         }
                     }
                 }
+
+                if (query.trim().length >= 2 && filteredFoods.isEmpty()) {
+                    item(key = "ai_text_food_fallback") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = HealthColors.SoftGreenBg,
+                            border = BorderStroke(1.dp, HealthColors.PrimaryGreen.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "本地食物库暂未找到「${query.trim()}」",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HealthColors.TextPrimary
+                                )
+                                Text(
+                                    text = "可用 AI 根据你的文字描述自动分析每100g 6维营养与常见克重，一键存入本地食物库。",
+                                    fontSize = 12.sp,
+                                    color = HealthColors.TextSecondary
+                                )
+                                Button(
+                                    onClick = {
+                                        aiPrefillQuery = query.trim()
+                                        showCreateCustom = true
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(AppIcons.Sparkle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("让 AI 搜索分析并添加到食物库", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -388,10 +464,15 @@ fun FoodPickerSheet(
     }
 
     if (showCreateCustom) {
-        CreateCustomFoodDialog(
+        CustomFoodEditorDialog(
+            existing = null,
+            initialAiQuery = aiPrefillQuery,
+            aiConfig = aiConfig,
+            onAnalyzeByText = onAnalyzeFoodByText,
+            onOpenAiSettings = onOpenAiSettings,
             onDismiss = { showCreateCustom = false },
-            onConfirm = { name, cat, kcal, c, p, f, fib, min, vit, unit, grams ->
-                onCreateCustomFood(name, cat, kcal, c, p, f, fib, min, vit, unit, grams)
+            onConfirm = { item ->
+                onSaveCustomFood(item)
                 showCreateCustom = false
             }
         )
@@ -548,9 +629,12 @@ fun CreateCustomFoodDialog(
 fun ExercisePickerSheet(
     exercises: List<ExerciseItemEntity>,
     weightKg: Float,
+    aiConfig: AiVisionConfig = AiVisionConfig(),
+    onAnalyzeExerciseByText: suspend (String) -> Result<AiGeneratedExerciseResult> = { Result.failure(IllegalStateException("未配置 AI")) },
+    onOpenAiSettings: () -> Unit = {},
     onDismiss: () -> Unit,
     onConfirm: (ExerciseItemEntity?, String, Int, Float, String) -> Unit,
-    onCreateCustom: (String, ExerciseCategory, Float) -> Unit
+    onSaveCustomExercise: (ExerciseItemEntity) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
@@ -560,6 +644,7 @@ fun ExercisePickerSheet(
     var manualKcalText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var showCreateCustom by remember { mutableStateOf(false) }
+    var aiPrefillQuery by remember { mutableStateOf("") }
 
     val filtered = remember(exercises, query, selectedCat) {
         exercises.filter {
@@ -594,9 +679,32 @@ fun ExercisePickerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("记录运动消耗", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
-                Row {
-                    TextButton(onClick = { showCreateCustom = true }) {
-                        Text("+ 自建运动", color = HealthColors.WaterBlue, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = HealthColors.WaterSoftBg,
+                        border = BorderStroke(1.dp, HealthColors.WaterBlue.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                aiPrefillQuery = query.trim()
+                                showCreateCustom = true
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(AppIcons.Sparkle, contentDescription = null, tint = HealthColors.WaterBlue, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("AI 建运动", color = HealthColors.WaterBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    TextButton(onClick = {
+                        aiPrefillQuery = ""
+                        showCreateCustom = true
+                    }) {
+                        Text("+ 自建", color = HealthColors.WaterBlue, fontSize = 12.sp)
                     }
                     IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "关闭") }
                 }
@@ -655,6 +763,42 @@ fun ExercisePickerSheet(
                         ) {
                             Text(ex.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = HealthColors.TextPrimary)
                             Text("MET ${FormatUtils.fmt1(ex.metValue)}", fontSize = 12.sp, color = HealthColors.WaterBlue)
+                        }
+                    }
+                }
+
+                if (query.trim().length >= 2 && filtered.isEmpty()) {
+                    item(key = "ai_text_exercise_fallback") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = HealthColors.WaterSoftBg,
+                            border = BorderStroke(1.dp, HealthColors.WaterBlue.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "运动库暂未找到「${query.trim()}」",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HealthColors.TextPrimary
+                                )
+                                Button(
+                                    onClick = {
+                                        aiPrefillQuery = query.trim()
+                                        showCreateCustom = true
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = HealthColors.WaterBlue),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(AppIcons.Sparkle, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("让 AI 评估 MET 并加入运动库", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
                         }
                     }
                 }
@@ -739,32 +883,19 @@ fun ExercisePickerSheet(
     }
 
     if (showCreateCustom) {
-        var cName by remember { mutableStateOf("") }
-        var cMet by remember { mutableStateOf("5.0") }
-        var cCat by remember { mutableStateOf(ExerciseCategory.CARDIO) }
-        AlertDialog(
-            onDismissRequest = { showCreateCustom = false },
-            title = { Text("新建自定义运动") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = cName, onValueChange = { cName = it }, label = { Text("运动名称") }, singleLine = true)
-                    OutlinedTextField(value = cMet, onValueChange = { cMet = it }, label = { Text("强度 MET 值（如 5.0）") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ExerciseCategory.entries.forEach { cat ->
-                            FilterChip(selected = cCat == cat, onClick = { cCat = cat }, label = { Text(cat.label, fontSize = 11.sp) })
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (cName.isNotBlank()) {
-                        onCreateCustom(cName, cCat, cMet.toFloatOrNull() ?: 5f)
-                        showCreateCustom = false
-                    }
-                }) { Text("创建") }
-            },
-            dismissButton = { TextButton(onClick = { showCreateCustom = false }) { Text("取消") } }
+        CustomExerciseEditorDialog(
+            existing = null,
+            initialAiQuery = aiPrefillQuery,
+            aiConfig = aiConfig,
+            onAnalyzeByText = onAnalyzeExerciseByText,
+            onOpenAiSettings = onOpenAiSettings,
+            onDismiss = { showCreateCustom = false },
+            onConfirm = { item ->
+                onSaveCustomExercise(item)
+                selectedItem = item
+                manualKcalText = ""
+                showCreateCustom = false
+            }
         )
     }
 }

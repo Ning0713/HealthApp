@@ -3,6 +3,8 @@ package com.ningfive.healthapp.ui.screen.diary
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.ningfive.healthapp.data.ai.AiGeneratedExerciseResult
+import com.ningfive.healthapp.data.ai.AiGeneratedFoodResult
 import com.ningfive.healthapp.data.local.entity.ExerciseCategory
 import com.ningfive.healthapp.data.local.entity.ExerciseItemEntity
 import com.ningfive.healthapp.data.local.entity.ExerciseLogEntity
@@ -57,6 +59,7 @@ class DiaryViewModel(private val container: AppContainer) : ViewModel() {
     private val repo = container.healthRepository
     private val prefs = container.preferences
     private val syncRepo = container.workoutSyncRepository
+    private val aiClient = container.openAiVisionClient
 
     private val selectedDateFlow = MutableStateFlow(LocalDate.now())
     private val messageFlow = MutableStateFlow<String?>(null)
@@ -257,6 +260,26 @@ class DiaryViewModel(private val container: AppContainer) : ViewModel() {
                     isCustom = true
                 )
             )
+        }
+    }
+
+    suspend fun analyzeFoodByText(description: String): Result<AiGeneratedFoodResult> =
+        aiClient.analyzeFoodByText(uiState.value.settings.aiVisionConfig, description)
+
+    suspend fun analyzeExerciseByText(description: String): Result<AiGeneratedExerciseResult> =
+        aiClient.analyzeExerciseByText(uiState.value.settings.aiVisionConfig, description)
+
+    fun saveCustomFoodEntity(item: FoodItemEntity) {
+        viewModelScope.launch {
+            repo.saveCustomFood(item.copy(id = 0, isCustom = true))
+            messageFlow.value = "已将「${item.name.trim()}」加入本地食物库"
+        }
+    }
+
+    fun saveCustomExerciseEntity(item: ExerciseItemEntity) {
+        viewModelScope.launch {
+            repo.saveCustomExercise(item.copy(id = 0, isCustom = true))
+            messageFlow.value = "已将「${item.name.trim()}」加入本地运动库"
         }
     }
 

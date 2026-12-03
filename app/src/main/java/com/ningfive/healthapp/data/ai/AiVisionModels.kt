@@ -1,5 +1,6 @@
 package com.ningfive.healthapp.data.ai
 
+import com.ningfive.healthapp.data.local.entity.ExerciseCategory
 import com.ningfive.healthapp.data.local.entity.FoodCategory
 import kotlinx.serialization.Serializable
 
@@ -210,4 +211,28 @@ data class IngredientsAnalysisResult(
     val advice: String,
     val extractedNutrition: NutritionLabelResult? = null,
     val rawReply: String = ""
+)
+
+data class AiGeneratedFoodResult(
+    val name: String,
+    val brand: String = "",
+    val category: FoodCategory = FoodCategory.HOME_DISH,
+    val kcalPer100g: Float,
+    val carbsPer100g: Float,
+    val proteinPer100g: Float,
+    val fatPer100g: Float,
+    val fiberPer100g: Float,
+    val mineralsPer100g: Float,
+    val vitaminsPer100g: Float,
+    val defaultUnitName: String = "份",
+    val gramsPerUnit: Float = 100f,
+    val aliases: String = "",
+    val note: String = ""
+)
+
+data class AiGeneratedExerciseResult(
+    val name: String,
+    val category: ExerciseCategory = ExerciseCategory.CARDIO,
+    val metValue: Float,
+    val note: String = ""
 )

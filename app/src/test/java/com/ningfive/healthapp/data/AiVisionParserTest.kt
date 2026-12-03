@@ -5,6 +5,8 @@ import com.ningfive.healthapp.data.ai.AiVisionConfig
 import com.ningfive.healthapp.data.ai.AiVisionResponseParser
 import com.ningfive.healthapp.data.ai.HealthGrade
 import com.ningfive.healthapp.data.ai.OpenAiVisionClient
+import com.ningfive.healthapp.data.local.entity.ExerciseCategory
+import com.ningfive.healthapp.data.local.entity.FoodCategory
 import com.ningfive.healthapp.data.repository.BackupSerializer
 import com.ningfive.healthapp.data.repository.HealthBackupPayload
 import com.ningfive.healthapp.domain.model.UserProfileSettings
@@ -192,5 +194,57 @@ class AiVisionParserTest {
         val decoded = BackupSerializer.decode(encoded)
         assertEquals("", decoded.settings.aiVisionConfig.apiKey)
         assertEquals("deepseek-flash", decoded.settings.aiVisionConfig.modelName)
+    }
+
+    @Test
+    fun parseGeneratedFoodResult_parsesTextFoodJsonWithSixDimNutrientsAndUnit() {
+        val raw = """
+            ```json
+            {
+              "name": "桂馥兰香(大杯无糖)",
+              "brand": "霸王茶姬",
+              "category": "COFFEE_TEA",
+              "kcalPer100g": 42.5,
+              "carbsPer100g": 5.2,
+              "proteinPer100g": 1.6,
+              "fatPer100g": 1.7,
+              "fiberPer100g": 0.1,
+              "mineralsPer100g": 0.08,
+              "vitaminsPer100g": 0.01,
+              "defaultUnitName": "杯",
+              "gramsPerUnit": 520.0,
+              "aliases": "霸王茶姬,桂花乌龙,奶茶",
+              "note": "按大杯约520ml不另加糖鲜奶茶估算"
+            }
+            ```
+        """.trimIndent()
+
+        val result = AiVisionResponseParser.parseGeneratedFoodResult(raw)
+        assertEquals("桂馥兰香(大杯无糖)", result.name)
+        assertEquals("霸王茶姬", result.brand)
+        assertEquals(FoodCategory.COFFEE_TEA, result.category)
+        assertEquals(42.5f, result.kcalPer100g, 0.1f)
+        assertEquals("杯", result.defaultUnitName)
+        assertEquals(520.0f, result.gramsPerUnit, 0.1f)
+        assertTrue(result.aliases.contains("桂花乌龙"))
+    }
+
+    @Test
+    fun parseGeneratedExerciseResult_parsesTextExerciseJsonAndClampsMet() {
+        val raw = """
+            <think>坡度12速度4.5km/h爬坡快走强度较高，MET约8.5。</think>
+            {
+              "name": "跑步机爬坡快走(坡度12)",
+              "category": "CARDIO",
+              "metValue": 8.5,
+              "note": "高坡度快走心率接近慢跑，代谢当量约8.5 MET"
+            }
+        """.trimIndent()
+
+        val result = AiVisionResponseParser.parseGeneratedExerciseResult(raw)
+        assertEquals("跑步机爬坡快走(坡度12)", result.name)
+        assertEquals(ExerciseCategory.CARDIO, result.category)
+        assertEquals(8.5f, result.metValue, 0.05f)
+        assertTrue(result.note.contains("8.5"))
     }
 }
