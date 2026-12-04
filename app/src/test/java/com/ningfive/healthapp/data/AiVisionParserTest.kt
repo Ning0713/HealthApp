@@ -494,4 +494,34 @@ class AiVisionParserTest {
         assertEquals(1, calls)
         assertTrue(res.exceptionOrNull()!!.message!!.contains("安全过滤"))
     }
+
+    @Test
+    fun parseWorkoutResult_parsesTreadmillPhotoJsonAndInfersCalories() {
+        val raw = """
+            ```json
+            {
+              "summary": "完成 40 分钟中等强度有氧跑步机训练",
+              "items": [
+                {
+                  "name": "室内跑步机",
+                  "category": "CARDIO",
+                  "durationMinutes": 40,
+                  "caloriesBurned": 345.0,
+                  "metValue": 7.8,
+                  "note": "配速 6'15\" · 6.4km"
+                }
+              ]
+            }
+            ```
+        """.trimIndent()
+
+        val result = AiVisionResponseParser.parseWorkoutResult(raw, weightKg = 68f)
+        assertEquals(1, result.items.size)
+        val first = result.items[0]
+        assertEquals("室内跑步机", first.name)
+        assertEquals(ExerciseCategory.CARDIO, first.category)
+        assertEquals(40, first.durationMinutes)
+        assertEquals(345.0f, first.caloriesBurned, 0.1f)
+        assertEquals(7.8f, first.metValue, 0.1f)
+    }
 }

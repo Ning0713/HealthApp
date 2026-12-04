@@ -88,6 +88,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ningfive.healthapp.data.ai.AiProviderPreset
 import com.ningfive.healthapp.data.ai.AiVisionConfig
 import com.ningfive.healthapp.data.update.AppReleaseInfo
+import com.ningfive.healthapp.ui.components.ConfirmNewExercisesToLibraryDialog
+import com.ningfive.healthapp.ui.components.NewExerciseLibraryDraft
 import com.ningfive.healthapp.di.AppContainer
 import com.ningfive.healthapp.domain.calculator.CalorieCalculator
 import com.ningfive.healthapp.domain.model.ActivityLevel
@@ -704,6 +706,8 @@ fun ProfileScreen(
 
     if (showCustomLibraryDialog) {
         CustomLibrarySheet(
+            allFoods = state.allFoods,
+            allExercises = state.allExercises,
             customFoods = state.customFoods,
             customExercises = state.customExercises,
             aiConfig = settings.aiVisionConfig,
@@ -714,10 +718,32 @@ fun ProfileScreen(
                 showAiConfigSheet = true
             },
             onSaveFood = viewModel::saveCustomFood,
+            onCountFoodLogRefs = viewModel::countFoodLogReferences,
             onDeleteFood = viewModel::deleteCustomFood,
             onSaveExercise = viewModel::saveCustomExercise,
+            onCountExerciseLogRefs = viewModel::countExerciseLogReferences,
             onDeleteExercise = viewModel::deleteCustomExercise,
             onDismiss = { showCustomLibraryDialog = false }
+        )
+    }
+
+    state.pendingWorkoutImport?.let { prepared ->
+        ConfirmNewExercisesToLibraryDialog(
+            drafts = prepared.unmatchedDrafts.map { draft ->
+                NewExerciseLibraryDraft(
+                    key = draft.sourceSportName,
+                    name = draft.name,
+                    category = draft.category,
+                    metValue = draft.metValue,
+                    contextHint = "共 ${draft.recordCount} 条记录"
+                )
+            },
+            allExercises = state.allExercises,
+            title = "导入运动前确认归入自建运动库",
+            subtitle = "导入文件中包含 ${prepared.unmatchedDrafts.size} 种本地/自建运动库未收录的运动。请确认并可自行调节名称、分类与 MET，归入「自建运动库」后再导入运动列表。",
+            confirmButtonText = "确认入库并导入运动",
+            onDismiss = viewModel::dismissPendingWorkoutImport,
+            onConfirm = viewModel::confirmPendingWorkoutImport
         )
     }
 }

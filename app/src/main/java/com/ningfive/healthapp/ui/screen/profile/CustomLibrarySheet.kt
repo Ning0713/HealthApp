@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,12 +31,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,10 +60,13 @@ import com.ningfive.healthapp.ui.components.CustomFoodEditorDialog
 import com.ningfive.healthapp.ui.theme.AppIcons
 import com.ningfive.healthapp.ui.theme.FormatUtils
 import com.ningfive.healthapp.ui.theme.HealthColors
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CustomLibrarySheet(
+    allFoods: List<FoodItemEntity> = emptyList(),
+    allExercises: List<ExerciseItemEntity> = emptyList(),
     customFoods: List<FoodItemEntity>,
     customExercises: List<ExerciseItemEntity>,
     aiConfig: AiVisionConfig,
@@ -68,17 +74,22 @@ fun CustomLibrarySheet(
     onAnalyzeExerciseByText: suspend (String) -> Result<AiGeneratedExerciseResult>,
     onOpenAiSettings: () -> Unit,
     onSaveFood: (FoodItemEntity) -> Unit,
+    onCountFoodLogRefs: suspend (Long) -> Int = { 0 },
     onDeleteFood: (FoodItemEntity) -> Unit,
     onSaveExercise: (ExerciseItemEntity) -> Unit,
+    onCountExerciseLogRefs: suspend (Long) -> Int = { 0 },
     onDeleteExercise: (ExerciseItemEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     var activeTab by remember { mutableIntStateOf(0) } // 0 = foods, 1 = exercises
     var editingFood by remember { mutableStateOf<FoodItemEntity?>(null) }
     var showCreateFood by remember { mutableStateOf(false) }
     var editingExercise by remember { mutableStateOf<ExerciseItemEntity?>(null) }
     var showCreateExercise by remember { mutableStateOf(false) }
+    var pendingDeleteFood by remember { mutableStateOf<Pair<FoodItemEntity, Int>?>(null) }
+    var pendingDeleteExercise by remember { mutableStateOf<Pair<ExerciseItemEntity, Int>?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -288,7 +299,16 @@ fun CustomLibrarySheet(
                                             )
                                         }
                                         IconButton(
-                                            onClick = { onDeleteFood(food) },
+                                            onClick = {
+                                                scope.launch {
+                                                    val refs = onCountFoodLogRefs(food.id)
+                                                    if (refs > 0) {
+                                                        pendingDeleteFood = food to refs
+                                                    } else {
+                                                        onDeleteFood(food)
+                                                    }
+                                                }
+                                            },
                                             modifier = Modifier.size(34.dp)
                                         ) {
                                             Icon(
@@ -380,7 +400,16 @@ fun CustomLibrarySheet(
                                             )
                                         }
                                         IconButton(
-                                            onClick = { onDeleteExercise(ex) },
+                                            onClick = {
+                                                scope.launch {
+                                                    val refs = onCountExerciseLogRefs(ex.id)
+                                                    if (refs > 0) {
+                                                        pendingDeleteExercise = ex to refs
+                                                    } else {
+                                                        onDeleteExercise(ex)
+                                                    }
+                                                }
+                                            },
                                             modifier = Modifier.size(34.dp)
                                         ) {
                                             Icon(
@@ -404,6 +433,7 @@ fun CustomLibrarySheet(
     if (showCreateFood || editingFood != null) {
         CustomFoodEditorDialog(
             existing = editingFood,
+            existingFoods = allFoods,
             aiConfig = aiConfig,
             onAnalyzeByText = onAnalyzeFoodByText,
             onOpenAiSettings = onOpenAiSettings,
@@ -422,6 +452,7 @@ fun CustomLibrarySheet(
     if (showCreateExercise || editingExercise != null) {
         CustomExerciseEditorDialog(
             existing = editingExercise,
+            existingExercises = allExercises,
             aiConfig = aiConfig,
             onAnalyzeByText = onAnalyzeExerciseByText,
             onOpenAiSettings = onOpenAiSettings,
@@ -433,6 +464,62 @@ fun CustomLibrarySheet(
                 onSaveExercise(updated)
                 showCreateExercise = false
                 editingExercise = null
+            }
+        )
+    }
+
+    pendingDeleteFood?.let { (food, refCount) ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteFood = null },
+            title = { Text("删除自建食物「${food.name}」？", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = {
+                Text(
+                    text = "该食物已被 $refCount 条餐次饮食记录使用。为保证餐次列表中不存在库外食物，删除后会同步移除这 $refCount 条关联饮食记录。如想保留历史记录，请点击取消。",
+                    fontSize = 13.sp,
+                    color = HealthColors.TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { pendingDeleteFood = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen)
+                ) { Text("取消保留", color = Color.White, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteFood(food)
+                        pendingDeleteFood = null
+                    }
+                ) { Text("仍删除并清除关联记录", color = HealthColors.StatusRed, fontWeight = FontWeight.SemiBold) }
+            }
+        )
+    }
+
+    pendingDeleteExercise?.let { (ex, refCount) ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteExercise = null },
+            title = { Text("删除自建运动「${ex.name}」？", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = {
+                Text(
+                    text = "该运动已被 $refCount 条运动记录使用。为保证运动列表中不存在库外项目，删除后会同步移除这 $refCount 条关联运动记录。如想保留历史记录，请点击取消。",
+                    fontSize = 13.sp,
+                    color = HealthColors.TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { pendingDeleteExercise = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = HealthColors.WaterBlue)
+                ) { Text("取消保留", color = Color.White, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteExercise(ex)
+                        pendingDeleteExercise = null
+                    }
+                ) { Text("仍删除并清除关联记录", color = HealthColors.StatusRed, fontWeight = FontWeight.SemiBold) }
             }
         )
     }

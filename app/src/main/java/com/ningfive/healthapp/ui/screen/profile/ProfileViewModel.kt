@@ -9,6 +9,7 @@ import com.ningfive.healthapp.data.ai.AiVisionConfig
 import com.ningfive.healthapp.data.local.db.FoodCatalogLoader
 import com.ningfive.healthapp.data.local.entity.ExerciseItemEntity
 import com.ningfive.healthapp.data.local.entity.FoodItemEntity
+import com.ningfive.healthapp.data.repository.PreparedWorkoutImport
 import com.ningfive.healthapp.data.update.AppReleaseInfo
 import com.ningfive.healthapp.data.update.UpdateCheckResult
 import com.ningfive.healthapp.di.AppContainer
@@ -28,8 +29,11 @@ data class ProfileUiState(
     val settings: UserProfileSettings = UserProfileSettings(),
     val latestWeightKg: Float = 75f,
     val totalFoodCount: Int = 0,
+    val allFoods: List<FoodItemEntity> = emptyList(),
+    val allExercises: List<ExerciseItemEntity> = emptyList(),
     val customFoods: List<FoodItemEntity> = emptyList(),
     val customExercises: List<ExerciseItemEntity> = emptyList(),
+    val pendingWorkoutImport: PreparedWorkoutImport? = null,
     val isTestingAi: Boolean = false,
     val aiTestResultSuccess: Boolean? = null,
     val aiTestMessage: String? = null,
@@ -58,10 +62,11 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
 
     private val libraryFlow = combine(
         repo.observeAllFoods(),
+        repo.observeAllExercises(),
         repo.observeCustomFoods(),
         repo.observeCustomExercises()
-    ) { allFoods, customFoods, customExercises ->
-        Triple(allFoods.size, customFoods, customExercises)
+    ) { allFoods, allExercises, customFoods, customExercises ->
+        LibraryBundle(allFoods, allExercises, customFoods, customExercises)
     }
 
     val uiState: StateFlow<ProfileUiState> = combine(
@@ -73,9 +78,12 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         ProfileUiState(
             settings = settings,
             latestWeightKg = latestW?.weightKg ?: settings.initialWeightKg,
-            totalFoodCount = lib.first,
-            customFoods = lib.second,
-            customExercises = lib.third,
+            totalFoodCount = lib.allFoods.size,
+            allFoods = lib.allFoods,
+            allExercises = lib.allExercises,
+            customFoods = lib.customFoods,
+            customExercises = lib.customExercises,
+            pendingWorkoutImport = t.pendingWorkoutImport,
             isTestingAi = t.isTestingAi,
             aiTestResultSuccess = t.aiTestSuccess,
             aiTestMessage = t.aiTestMessage,
@@ -311,16 +319,52 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
 
     fun importWorkoutXml(xmlContent: String) {
         viewModelScope.launch {
-            val result = runCatching { syncRepo.importFromWorkoutFile(xmlContent) }
-            val msg = result.fold(
-                onSuccess = { (ins, upd) ->
-                    if (ins == 0 && upd == 0) "未在文件中识别到有效 .tcx / .gpx 运动记录"
-                    else "导入成功：新增 $ins 条，更新 $upd 条运动记录"
+            val result = runCatching { syncRepo.prepareWorkoutFileImport(xmlContent) }
+            result.fold(
+                onSuccess = { prepared ->
+                    when {
+                        prepared.totalRecords == 0 -> {
+                            transientState.update { it.copy(statusMessage = "未在文件中识别到有效 .tcx / .gpx 运动记录") }
+                        }
+                        prepared.needsLibraryConfirmation -> {
+                            transientState.update { it.copy(pendingWorkoutImport = prepared) }
+                        }
+                        else -> {
+                            val (ins, upd) = syncRepo.commitPreparedWorkoutImport(prepared, emptyMap())
+                            transientState.update {
+                                it.copy(statusMessage = "已匹配运动库并导入：新增 $ins 条，更新 $upd 条运动记录")
+                            }
+                        }
+                    }
                 },
-                onFailure = { "文件解析失败：${it.localizedMessage ?: "格式不支持"}" }
+                onFailure = { err ->
+                    transientState.update {
+                        it.copy(statusMessage = "文件解析失败：${err.localizedMessage ?: "格式不支持"}")
+                    }
+                }
+            )
+        }
+    }
+
+    fun confirmPendingWorkoutImport(confirmedBySourceSport: Map<String, ExerciseItemEntity>) {
+        val pending = transientState.value.pendingWorkoutImport ?: return
+        transientState.update { it.copy(pendingWorkoutImport = null) }
+        viewModelScope.launch {
+            val res = runCatching { syncRepo.commitPreparedWorkoutImport(pending, confirmedBySourceSport) }
+            val newCustomCount = confirmedBySourceSport.values.count { it.id <= 0L }
+            val msg = res.fold(
+                onSuccess = { (ins, upd) ->
+                    val prefix = if (newCustomCount > 0) "已将 $newCustomCount 项运动归入自建运动库并导入" else "导入成功"
+                    "$prefix：新增 $ins 条，更新 $upd 条运动记录"
+                },
+                onFailure = { "导入失败：${it.localizedMessage ?: "保存异常"}" }
             )
             transientState.update { it.copy(statusMessage = msg) }
         }
+    }
+
+    fun dismissPendingWorkoutImport() {
+        transientState.update { it.copy(pendingWorkoutImport = null) }
     }
 
     suspend fun exportBackupJson(): String = backupRepo.exportJson()
@@ -362,10 +406,17 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    suspend fun countFoodLogReferences(foodId: Long): Int = repo.countFoodLogReferences(foodId)
+
     fun deleteCustomFood(item: FoodItemEntity) {
         viewModelScope.launch {
-            repo.deleteFood(item)
-            transientState.update { it.copy(statusMessage = "已删除「${item.name}」") }
+            val removedLogs = repo.deleteCustomFoodAndLinkedLogs(item)
+            val msg = if (removedLogs > 0) {
+                "已删除「${item.name}」并同步移除 $removedLogs 条关联餐次记录"
+            } else {
+                "已删除「${item.name}」"
+            }
+            transientState.update { it.copy(statusMessage = msg) }
         }
     }
 
@@ -386,16 +437,30 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    suspend fun countExerciseLogReferences(exerciseId: Long): Int = repo.countExerciseLogReferences(exerciseId)
+
     fun deleteCustomExercise(item: ExerciseItemEntity) {
         viewModelScope.launch {
-            repo.deleteExercise(item)
-            transientState.update { it.copy(statusMessage = "已删除「${item.name}」") }
+            val removedLogs = repo.deleteCustomExerciseAndLinkedLogs(item)
+            val msg = if (removedLogs > 0) {
+                "已删除「${item.name}」并同步移除 $removedLogs 条关联运动记录"
+            } else {
+                "已删除「${item.name}」"
+            }
+            transientState.update { it.copy(statusMessage = msg) }
         }
     }
 
     fun clearMessage() {
         transientState.update { it.copy(statusMessage = null) }
     }
+
+    private data class LibraryBundle(
+        val allFoods: List<FoodItemEntity>,
+        val allExercises: List<ExerciseItemEntity>,
+        val customFoods: List<FoodItemEntity>,
+        val customExercises: List<ExerciseItemEntity>
+    )
 
     private data class TransientState(
         val isTestingAi: Boolean = false,
@@ -409,7 +474,8 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         val downloadStatusText: String = "",
         val downloadedApkFile: File? = null,
         val updateDownloadError: String? = null,
-        val statusMessage: String? = null
+        val statusMessage: String? = null,
+        val pendingWorkoutImport: PreparedWorkoutImport? = null
     )
 
     companion object {

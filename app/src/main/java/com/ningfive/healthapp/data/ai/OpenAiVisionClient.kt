@@ -92,7 +92,7 @@ class OpenAiVisionClient internal constructor(
             config = config,
             readTimeoutMs = 90_000,
             expectJson = true,
-            allowTopLevelArray = (mode == AiScanMode.MEAL_CALORIE),
+            allowTopLevelArray = (mode == AiScanMode.MEAL_CALORIE || mode == AiScanMode.WORKOUT_CAPTURE),
             payloadBuilder = { options ->
                 buildMultimodalPayload(
                     modelName = config.modelName.trim(),

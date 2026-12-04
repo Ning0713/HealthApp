@@ -62,8 +62,10 @@ import com.ningfive.healthapp.data.local.entity.MealType
 import com.ningfive.healthapp.data.share.DailyShareSnapshot
 import com.ningfive.healthapp.di.AppContainer
 import com.ningfive.healthapp.domain.model.NutritionDimension
+import com.ningfive.healthapp.ui.components.ConfirmNewExercisesToLibraryDialog
 import com.ningfive.healthapp.ui.components.DailySharePosterSheet
 import com.ningfive.healthapp.ui.components.FoodPortionSheet
+import com.ningfive.healthapp.ui.components.NewExerciseLibraryDraft
 import com.ningfive.healthapp.ui.components.WeeklyCalorieHeader
 import com.ningfive.healthapp.ui.screen.ai.AiVisionSheet
 import com.ningfive.healthapp.ui.screen.ai.AiVisionViewModel
@@ -401,12 +403,12 @@ fun DiaryScreen(
                 viewModel.addFoodFromCatalog(date, meal, food, unit, amt, grams)
                 showFoodPickerForMeal = null
             },
-            onAddQuickManual = { date, meal, name, kcal, c, p, f, fib, min, vit ->
-                viewModel.addQuickManualFood(date, meal, name, kcal, c, p, f, fib, min, vit)
+            onAddQuickCustomAndLog = { date, meal, customFood, grams ->
+                viewModel.confirmQuickCustomFoodAndLog(date, meal, customFood, grams)
                 showFoodPickerForMeal = null
             },
             onSaveCustomFood = { item ->
-                viewModel.saveCustomFoodEntity(item)
+                viewModel.saveCustomFoodEntityAndReturn(item)
             },
             onDismiss = { showFoodPickerForMeal = null }
         )
@@ -452,14 +454,38 @@ fun DiaryScreen(
                 showExercisePicker = false
                 onNavigateToAiConfig()
             },
+            onOpenAiWorkoutScan = {
+                showExercisePicker = false
+                aiSheetRequest = AiScanMode.WORKOUT_CAPTURE to defaultMealForCurrentHour()
+            },
             onDismiss = { showExercisePicker = false },
-            onConfirm = { item, name, minutes, kcal, note ->
-                viewModel.addExerciseLog(state.selectedDate, item, name, minutes, kcal, note)
+            onConfirm = { item, minutes, kcal, note ->
+                viewModel.addExerciseLog(state.selectedDate, item, minutes, kcal, note)
                 showExercisePicker = false
             },
             onSaveCustomExercise = { item ->
-                viewModel.saveCustomExerciseEntity(item)
+                viewModel.saveCustomExerciseEntityAndReturn(item)
             }
+        )
+    }
+
+    state.pendingWorkoutImport?.let { prepared ->
+        ConfirmNewExercisesToLibraryDialog(
+            drafts = prepared.unmatchedDrafts.map { draft ->
+                NewExerciseLibraryDraft(
+                    key = draft.sourceSportName,
+                    name = draft.name,
+                    category = draft.category,
+                    metValue = draft.metValue,
+                    contextHint = "共 ${draft.recordCount} 条记录"
+                )
+            },
+            allExercises = state.allExercises,
+            title = "导入运动前确认归入自建运动库",
+            subtitle = "导入文件中包含 ${prepared.unmatchedDrafts.size} 种本地/自建运动库未收录的运动。请确认并可自行调节名称、分类与 MET，归入「自建运动库」后再导入运动列表。",
+            confirmButtonText = "确认入库并导入运动",
+            onDismiss = viewModel::dismissPendingWorkoutImport,
+            onConfirm = viewModel::confirmPendingWorkoutImport
         )
     }
 

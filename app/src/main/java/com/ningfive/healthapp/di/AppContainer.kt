@@ -20,7 +20,11 @@ class AppContainer(context: Context) {
         db = database,
         catalogProvider = { FoodCatalogLoader.loadBuiltInCatalog(appContext) }
     )
-    val backupRepository: BackupRepository = BackupRepository(database, preferences)
+    val backupRepository: BackupRepository = BackupRepository(
+        db = database,
+        prefs = preferences,
+        healthRepository = healthRepository
+    )
     val workoutSyncRepository: WorkoutSyncRepository = WorkoutSyncRepository(
         db = database,
         prefs = preferences,

@@ -48,6 +48,7 @@ import com.ningfive.healthapp.data.local.entity.ExerciseCategory
 import com.ningfive.healthapp.data.local.entity.ExerciseItemEntity
 import com.ningfive.healthapp.data.local.entity.FoodCategory
 import com.ningfive.healthapp.data.local.entity.FoodItemEntity
+import com.ningfive.healthapp.domain.matcher.CatalogMatcher
 import com.ningfive.healthapp.ui.theme.AppIcons
 import com.ningfive.healthapp.ui.theme.FormatUtils
 import com.ningfive.healthapp.ui.theme.HealthColors
@@ -57,8 +58,10 @@ import kotlinx.coroutines.launch
 fun CustomFoodEditorDialog(
     existing: FoodItemEntity? = null,
     initialAiQuery: String = "",
+    existingFoods: List<FoodItemEntity> = emptyList(),
     aiConfig: AiVisionConfig,
     onAnalyzeByText: suspend (String) -> Result<AiGeneratedFoodResult>,
+    onUseExistingFood: ((FoodItemEntity) -> Unit)? = null,
     onOpenAiSettings: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (FoodItemEntity) -> Unit
@@ -264,6 +267,57 @@ fun CustomFoodEditorDialog(
 
                 HorizontalDivider(color = HealthColors.SubtleDivider)
 
+                val matchedExistingFood = remember(existing, name, brand, existingFoods) {
+                    if (existing != null || existingFoods.isEmpty() || name.trim().length < 2) null
+                    else CatalogMatcher.matchFood(name, brand, existingFoods)?.food
+                }
+                if (matchedExistingFood != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = HealthColors.SoftGreenBg,
+                        border = BorderStroke(1.dp, HealthColors.PrimaryGreen.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${if (matchedExistingFood.isCustom) "自建食物库" else "本地食物库"}已有「${matchedExistingFood.name}」",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HealthColors.PrimaryGreenDeep
+                                )
+                                Text(
+                                    text = "${FormatUtils.fmt1(matchedExistingFood.kcalPer100g)}千卡/100g · 可直接选用避免重复建卡",
+                                    fontSize = 10.sp,
+                                    color = HealthColors.TextSecondary
+                                )
+                            }
+                            if (onUseExistingFood != null) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = HealthColors.PrimaryGreen,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onUseExistingFood(matchedExistingFood) }
+                                ) {
+                                    Text(
+                                        text = "直接选用",
+                                        fontSize = 11.sp,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(
                         value = name,
@@ -363,8 +417,10 @@ fun CustomFoodEditorDialog(
 fun CustomExerciseEditorDialog(
     existing: ExerciseItemEntity? = null,
     initialAiQuery: String = "",
+    existingExercises: List<ExerciseItemEntity> = emptyList(),
     aiConfig: AiVisionConfig,
     onAnalyzeByText: suspend (String) -> Result<AiGeneratedExerciseResult>,
+    onUseExistingExercise: ((ExerciseItemEntity) -> Unit)? = null,
     onOpenAiSettings: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (ExerciseItemEntity) -> Unit
@@ -549,6 +605,57 @@ fun CustomExerciseEditorDialog(
                 }
 
                 HorizontalDivider(color = HealthColors.SubtleDivider)
+
+                val matchedExistingEx = remember(existing, name, existingExercises) {
+                    if (existing != null || existingExercises.isEmpty() || name.trim().length < 2) null
+                    else CatalogMatcher.matchExercise(name, existingExercises)?.exercise
+                }
+                if (matchedExistingEx != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = HealthColors.WaterSoftBg,
+                        border = BorderStroke(1.dp, HealthColors.WaterBlue.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${if (matchedExistingEx.isCustom) "自建运动库" else "本地运动库"}已有「${matchedExistingEx.name}」",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HealthColors.WaterBlue
+                                )
+                                Text(
+                                    text = "MET ${FormatUtils.fmt1(matchedExistingEx.metValue)} · 可直接选用避免重复建卡",
+                                    fontSize = 10.sp,
+                                    color = HealthColors.TextSecondary
+                                )
+                            }
+                            if (onUseExistingExercise != null) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = HealthColors.WaterBlue,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onUseExistingExercise(matchedExistingEx) }
+                                ) {
+                                    Text(
+                                        text = "直接选用",
+                                        fontSize = 11.sp,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = name,

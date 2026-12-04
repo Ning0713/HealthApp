@@ -113,6 +113,12 @@ enum class AiScanMode(
         shortTitle = "配料表",
         subtitle = "解读配料顺序，识别隐形糖、反式脂肪、高钠与食品添加剂并给出评分",
         hintPlaceholder = "补充说明（选填，如：控糖期/减脂期/儿童能否食用）"
+    ),
+    WORKOUT_CAPTURE(
+        title = "拍照识运动",
+        shortTitle = "识运动",
+        subtitle = "识别跑步机面板、运动手表或健身App截图中的运动类型、时长与消耗，优先匹配运动库后记录",
+        hintPlaceholder = "补充说明（选填，如：坡度12爬坡快走、羽毛球双打）"
     )
 }
 
@@ -133,8 +139,16 @@ data class RecognizedMealItem(
     val vitaminsPer100g: Float,
     val confidence: String = "中",
     val note: String = "",
-    val selected: Boolean = true
+    val selected: Boolean = true,
+    val defaultUnitName: String = "份",
+    val gramsPerUnit: Float = 100f,
+    val aliases: String = "",
+    val matchedFoodId: Long? = null,
+    val matchedFoodName: String = "",
+    val matchedFoodIsCustom: Boolean = false,
+    val matchReason: String = ""
 ) {
+    val isMatchedInCatalog: Boolean get() = matchedFoodId != null && matchedFoodId > 0L
     private val factor: Float get() = (estimatedGrams.coerceAtLeast(0f)) / 100f
     val totalKcal: Float get() = kcalPer100g * factor
     val totalCarbs: Float get() = carbsPer100g * factor
@@ -148,6 +162,29 @@ data class RecognizedMealItem(
 data class MealRecognitionResult(
     val summary: String,
     val items: List<RecognizedMealItem>,
+    val rawReply: String = ""
+)
+
+data class RecognizedWorkoutItem(
+    val id: String,
+    val name: String,
+    val category: ExerciseCategory = ExerciseCategory.CARDIO,
+    val durationMinutes: Int,
+    val caloriesBurned: Float,
+    val metValue: Float,
+    val note: String = "",
+    val selected: Boolean = true,
+    val matchedExerciseId: Long? = null,
+    val matchedExerciseName: String = "",
+    val matchedExerciseIsCustom: Boolean = false,
+    val matchReason: String = ""
+) {
+    val isMatchedInCatalog: Boolean get() = matchedExerciseId != null && matchedExerciseId > 0L
+}
+
+data class WorkoutRecognitionResult(
+    val summary: String,
+    val items: List<RecognizedWorkoutItem>,
     val rawReply: String = ""
 )
 
@@ -170,7 +207,10 @@ data class NutritionLabelResult(
     val convertedFromKj: Boolean = false,
     val normalizedFromServing: Boolean = false,
     val notes: String = "",
-    val rawReply: String = ""
+    val rawReply: String = "",
+    val matchedFoodId: Long? = null,
+    val matchedFoodName: String = "",
+    val matchedFoodIsCustom: Boolean = false
 )
 
 enum class HealthGrade(val label: String, val badgeText: String) {

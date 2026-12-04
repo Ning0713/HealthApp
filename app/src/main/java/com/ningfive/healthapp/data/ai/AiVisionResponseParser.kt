@@ -237,7 +237,11 @@ object AiVisionResponseParser {
                 vitaminsPer100g = round2(vitamins),
                 confidence = obj.str("confidence").ifBlank { "中" },
                 note = obj.str("note").trim().take(80),
-                selected = true
+                selected = true,
+                defaultUnitName = obj.str("unitName").ifBlank { "份" }.take(10),
+                gramsPerUnit = round1(
+                    (grams / (obj.num("amount") ?: 1f).coerceIn(0.1f, 50f)).coerceIn(1f, 3000f)
+                )
             )
         }
 
@@ -453,6 +457,65 @@ object AiVisionResponseParser {
             category = parseExerciseCategory(root.str("category"), ExerciseCategory.CARDIO),
             metValue = round1(met),
             note = root.str("note").trim().take(120)
+        )
+    }
+
+    fun parseWorkoutResult(rawText: String, weightKg: Float = 65f): WorkoutRecognitionResult {
+        val root = runCatching {
+            val jsonStr = extractJsonObject(rawText)
+            json.parseToJsonElement(jsonStr).jsonObject
+        }.getOrElse { firstErr ->
+            val cleaned = stripReasoningTags(rawText)
+            val arrStart = cleaned.indexOf('[')
+            val arrEnd = if (arrStart >= 0) findBalancedEnd(cleaned, arrStart, '[', ']') else -1
+            if (arrStart >= 0 && arrEnd > arrStart) {
+                val arrEl = runCatching { json.parseToJsonElement(cleaned.substring(arrStart, arrEnd + 1)) }.getOrNull()
+                if (arrEl is JsonArray) JsonObject(mapOf("items" to arrEl)) else throw firstErr
+            } else {
+                throw firstErr
+            }
+        }
+
+        val summary = root.str("summary").ifBlank { "已完成运动记录识别" }
+        val itemsArray = (root["items"] as? JsonArray)
+            ?: if (root.str("name").isNotBlank()) JsonArray(listOf(root)) else JsonArray(emptyList())
+        val safeWeight = weightKg.coerceIn(30f, 200f)
+
+        val items = itemsArray.mapIndexedNotNull { idx, el ->
+            val obj = el as? JsonObject ?: return@mapIndexedNotNull null
+            val name = obj.str("name").trim().take(40)
+            if (name.isBlank()) return@mapIndexedNotNull null
+            val duration = (obj.int("durationMinutes") ?: obj.int("minutes") ?: 30).coerceIn(1, 720)
+            val rawKcal = obj.num("caloriesBurned") ?: obj.num("calories") ?: obj.num("kcal")
+            val rawMet = obj.num("metValue") ?: obj.num("met")
+            val inferredMet = when {
+                rawMet != null && rawMet > 0f -> rawMet
+                rawKcal != null && rawKcal > 0f -> rawKcal / (safeWeight * (duration / 60f))
+                else -> 5.5f
+            }.coerceIn(1.2f, 22.0f)
+            val finalKcal = (rawKcal?.takeIf { it > 0f }
+                ?: (inferredMet * safeWeight * (duration / 60f))).coerceAtLeast(1f)
+
+            RecognizedWorkoutItem(
+                id = "workout_${idx}_${name.hashCode()}",
+                name = name,
+                category = parseExerciseCategory(obj.str("category"), ExerciseCategory.CARDIO),
+                durationMinutes = duration,
+                caloriesBurned = round1(finalKcal),
+                metValue = round1(inferredMet),
+                note = obj.str("note").trim().take(80),
+                selected = true
+            )
+        }
+
+        if (items.isEmpty()) {
+            throw IllegalArgumentException("未在图片中识别到明确的运动项目，请拍摄清晰运动记录或补充文字说明后重试。")
+        }
+
+        return WorkoutRecognitionResult(
+            summary = summary,
+            items = items,
+            rawReply = rawText
         )
     }
 

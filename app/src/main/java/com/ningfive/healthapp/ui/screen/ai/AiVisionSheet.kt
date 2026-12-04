@@ -79,8 +79,18 @@ import com.ningfive.healthapp.data.ai.ImagePreprocessor
 import com.ningfive.healthapp.data.ai.IngredientsAnalysisResult
 import com.ningfive.healthapp.data.ai.MealRecognitionResult
 import com.ningfive.healthapp.data.ai.NutritionLabelResult
+import com.ningfive.healthapp.data.ai.RecognizedMealItem
+import com.ningfive.healthapp.data.ai.RecognizedWorkoutItem
+import com.ningfive.healthapp.data.ai.WorkoutRecognitionResult
+import com.ningfive.healthapp.data.local.entity.ExerciseItemEntity
 import com.ningfive.healthapp.data.local.entity.FoodCategory
+import com.ningfive.healthapp.data.local.entity.FoodItemEntity
 import com.ningfive.healthapp.data.local.entity.MealType
+import com.ningfive.healthapp.ui.components.CatalogExerciseSearchDialog
+import com.ningfive.healthapp.ui.components.CatalogFoodSearchDialog
+import com.ningfive.healthapp.ui.components.ConfirmNewExercisesToLibraryDialog
+import com.ningfive.healthapp.ui.components.ConfirmNewFoodsToLibraryDialog
+import com.ningfive.healthapp.ui.components.NewExerciseLibraryDraft
 import com.ningfive.healthapp.ui.theme.AppIcons
 import com.ningfive.healthapp.ui.theme.FormatUtils
 import com.ningfive.healthapp.ui.theme.HealthCard
@@ -246,20 +256,26 @@ fun AiVisionSheet(
                                     AiScanMode.MEAL_CALORIE -> AppIcons.PhotoCamera
                                     AiScanMode.NUTRITION_LABEL -> AppIcons.Receipt
                                     AiScanMode.INGREDIENTS -> AppIcons.Science
+                                    AiScanMode.WORKOUT_CAPTURE -> AppIcons.DirectionsRun
                                 }
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = null,
-                                    tint = if (selected) HealthColors.PrimaryGreenDeep else HealthColors.TextSecondary,
-                                    modifier = Modifier.size(15.dp)
+                                    tint = if (selected) {
+                                        if (mode == AiScanMode.WORKOUT_CAPTURE) HealthColors.WaterBlue else HealthColors.PrimaryGreenDeep
+                                    } else HealthColors.TextSecondary,
+                                    modifier = Modifier.size(14.dp)
                                 )
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(3.dp))
                                 Text(
-                                    text = mode.title,
-                                    fontSize = 12.sp,
+                                    text = mode.shortTitle,
+                                    fontSize = 11.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) HealthColors.PrimaryGreenDeep else HealthColors.TextSecondary,
-                                    maxLines = 1
+                                    color = if (selected) {
+                                        if (mode == AiScanMode.WORKOUT_CAPTURE) HealthColors.WaterBlue else HealthColors.PrimaryGreenDeep
+                                    } else HealthColors.TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -522,12 +538,15 @@ fun AiVisionSheet(
                         state.mealResult?.let { result ->
                             MealResultSection(
                                 result = result,
+                                allFoods = state.allFoods,
                                 selectedMealType = state.targetMealType,
                                 onSelectMealType = viewModel::updateTargetMealType,
                                 onToggleItem = viewModel::toggleMealItemSelected,
                                 onAdjustGrams = viewModel::updateMealItemGrams,
-                                onCommit = {
-                                    viewModel.commitSelectedMealItems { msg ->
+                                onBindToCatalogFood = viewModel::bindMealItemToFood,
+                                onDetachCatalogFood = viewModel::detachMealItemFromCatalog,
+                                onCommit = { confirmedMap ->
+                                    viewModel.commitSelectedMealItems(confirmedMap) { msg ->
                                         onCompletedMessage(msg)
                                         onDismiss()
                                     }
@@ -542,6 +561,12 @@ fun AiVisionSheet(
                                 result = result,
                                 selectedMealType = state.targetMealType,
                                 onSelectMealType = viewModel::updateTargetMealType,
+                                onUseExistingMatched = { foodId, servingGrams ->
+                                    viewModel.logExistingMatchedLabelFood(foodId, servingGrams) { msg ->
+                                        onCompletedMessage(msg)
+                                        onDismiss()
+                                    }
+                                },
                                 onSaveOnly = { edited ->
                                     viewModel.saveLabelFood(edited, alsoLogToMeal = false) { msg ->
                                         onCompletedMessage(msg)
@@ -568,6 +593,26 @@ fun AiVisionSheet(
                             )
                         }
                     }
+
+                    AiScanMode.WORKOUT_CAPTURE -> {
+                        state.workoutResult?.let { result ->
+                            WorkoutResultSection(
+                                result = result,
+                                allExercises = state.allExercises,
+                                onToggleItem = viewModel::toggleWorkoutItemSelected,
+                                onAdjustDuration = viewModel::updateWorkoutItemDuration,
+                                onAdjustCalories = viewModel::updateWorkoutItemCalories,
+                                onBindToCatalogExercise = viewModel::bindWorkoutItemToExercise,
+                                onDetachCatalogExercise = viewModel::detachWorkoutItemFromCatalog,
+                                onCommit = { confirmedMap ->
+                                    viewModel.commitSelectedWorkoutItems(confirmedMap) { msg ->
+                                        onCompletedMessage(msg)
+                                        onDismiss()
+                                    }
+                                }
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(20.dp))
@@ -579,22 +624,53 @@ fun AiVisionSheet(
 @Composable
 private fun MealResultSection(
     result: MealRecognitionResult,
+    allFoods: List<FoodItemEntity>,
     selectedMealType: MealType,
     onSelectMealType: (MealType) -> Unit,
     onToggleItem: (String) -> Unit,
     onAdjustGrams: (String, Float) -> Unit,
-    onCommit: () -> Unit
+    onBindToCatalogFood: (String, FoodItemEntity) -> Unit,
+    onDetachCatalogFood: (String) -> Unit,
+    onCommit: (Map<String, FoodItemEntity>) -> Unit
 ) {
     val selectedItems = result.items.filter { it.selected }
+    val matchedSelectedCount = selectedItems.count { it.isMatchedInCatalog }
+    val unmatchedSelected = selectedItems.filter { !it.isMatchedInCatalog }
     val totalKcal = selectedItems.sumOf { it.totalKcal.toDouble() }.toFloat()
     val totalCarbs = selectedItems.sumOf { it.totalCarbs.toDouble() }.toFloat()
     val totalProtein = selectedItems.sumOf { it.totalProtein.toDouble() }.toFloat()
     val totalFat = selectedItems.sumOf { it.totalFat.toDouble() }.toFloat()
 
+    var pickingFoodForItem by remember { mutableStateOf<RecognizedMealItem?>(null) }
+    var showConfirmNewFoodsDialog by remember { mutableStateOf(false) }
+
     HealthCard(contentPadding = 14.dp) {
-        Text("识别结果与分量微调", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
+        Text("识别结果与食物库优先匹配", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
         Spacer(Modifier.height(4.dp))
         Text(result.summary, fontSize = 12.sp, color = HealthColors.PrimaryGreenDeep)
+        Spacer(Modifier.height(6.dp))
+
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (unmatchedSelected.isEmpty()) HealthColors.SoftGreenBg else Color(0xFFFFF8E7),
+            border = BorderStroke(
+                1.dp,
+                if (unmatchedSelected.isEmpty()) HealthColors.PrimaryGreen.copy(alpha = 0.3f) else HealthColors.StatusOrange.copy(alpha = 0.4f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = if (unmatchedSelected.isEmpty()) {
+                    "✓ 已选 ${selectedItems.size} 项全部命中本地/自建食物库，可直接按库内数据记入${selectedMealType.label}。"
+                } else {
+                    "已匹配库内 $matchedSelectedCount 项，另有 ${unmatchedSelected.size} 项未收录：记录前会先让你核对调节并归入「自建食物库」。"
+                },
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = if (unmatchedSelected.isEmpty()) HealthColors.PrimaryGreenDeep else HealthColors.StatusOrange,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+            )
+        }
         Spacer(Modifier.height(10.dp))
 
         // Target meal selector
@@ -639,7 +715,8 @@ private fun MealResultSection(
                                 fontWeight = FontWeight.SemiBold,
                                 color = HealthColors.TextPrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             if (item.brand.isNotBlank()) {
                                 Spacer(Modifier.width(5.dp))
@@ -653,6 +730,59 @@ private fun MealResultSection(
                                 }
                             }
                         }
+                        Spacer(Modifier.height(3.dp))
+                        // Library match badge
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = when {
+                                    !item.isMatchedInCatalog -> Color(0xFFFFF4E5)
+                                    item.matchedFoodIsCustom -> HealthColors.WaterSoftBg
+                                    else -> HealthColors.SoftGreenBg
+                                }
+                            ) {
+                                Text(
+                                    text = when {
+                                        !item.isMatchedInCatalog -> "未收录 · 待归入自建库"
+                                        item.matchedFoodIsCustom -> "已匹配自建库"
+                                        else -> "已匹配本地库"
+                                    },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = when {
+                                        !item.isMatchedInCatalog -> HealthColors.StatusOrange
+                                        item.matchedFoodIsCustom -> HealthColors.WaterBlue
+                                        else -> HealthColors.PrimaryGreenDeep
+                                    },
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = if (item.isMatchedInCatalog) "换库内食物" else "手动从库查找",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HealthColors.WaterBlue,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { pickingFoodForItem = item }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                            if (item.isMatchedInCatalog) {
+                                Text(
+                                    text = "改为新建",
+                                    fontSize = 10.sp,
+                                    color = HealthColors.TextMuted,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onDetachCatalogFood(item.id) }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = "碳水 ${FormatUtils.fmt1(item.totalCarbs)}g · 蛋白 ${FormatUtils.fmt1(item.totalProtein)}g · 脂肪 ${FormatUtils.fmt1(item.totalFat)}g",
                             fontSize = 11.sp,
@@ -730,13 +860,14 @@ private fun MealResultSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "已选 ${selectedItems.size} 项 · 碳水 ${FormatUtils.fmt1(totalCarbs)}g / 蛋白 ${FormatUtils.fmt1(totalProtein)}g / 脂肪 ${FormatUtils.fmt1(totalFat)}g",
                         fontSize = 11.sp,
                         color = HealthColors.PrimaryGreenDeep
                     )
                 }
+                Spacer(Modifier.width(6.dp))
                 Text(
                     text = "${totalKcal.roundToInt()} 千卡",
                     fontSize = 17.sp,
@@ -748,7 +879,13 @@ private fun MealResultSection(
 
         Spacer(Modifier.height(10.dp))
         Button(
-            onClick = onCommit,
+            onClick = {
+                if (unmatchedSelected.isNotEmpty()) {
+                    showConfirmNewFoodsDialog = true
+                } else {
+                    onCommit(emptyMap())
+                }
+            },
             enabled = selectedItems.isNotEmpty(),
             modifier = Modifier
                 .fillMaxWidth()
@@ -757,11 +894,309 @@ private fun MealResultSection(
             colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen)
         ) {
             Text(
-                text = "一键记入${selectedMealType.label}（${totalKcal.roundToInt()} 千卡）",
+                text = if (unmatchedSelected.isNotEmpty()) {
+                    "下一步：确认 ${unmatchedSelected.size} 项入自建库并记入${selectedMealType.label}"
+                } else {
+                    "一键记入${selectedMealType.label}（${totalKcal.roundToInt()} 千卡）"
+                },
                 color = Color.White,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+    }
+
+    pickingFoodForItem?.let { item ->
+        CatalogFoodSearchDialog(
+            initialQuery = item.name,
+            foods = allFoods,
+            onSelect = { food ->
+                onBindToCatalogFood(item.id, food)
+                pickingFoodForItem = null
+            },
+            onDismiss = { pickingFoodForItem = null }
+        )
+    }
+
+    if (showConfirmNewFoodsDialog && unmatchedSelected.isNotEmpty()) {
+        ConfirmNewFoodsToLibraryDialog(
+            unmatchedItems = unmatchedSelected,
+            targetMealLabel = selectedMealType.label,
+            allFoods = allFoods,
+            onDismiss = { showConfirmNewFoodsDialog = false },
+            onConfirm = { confirmedMap ->
+                showConfirmNewFoodsDialog = false
+                onCommit(confirmedMap)
+            }
+        )
+    }
+}
+
+@Composable
+private fun WorkoutResultSection(
+    result: WorkoutRecognitionResult,
+    allExercises: List<ExerciseItemEntity>,
+    onToggleItem: (String) -> Unit,
+    onAdjustDuration: (String, Int) -> Unit,
+    onAdjustCalories: (String, Float) -> Unit,
+    onBindToCatalogExercise: (String, ExerciseItemEntity) -> Unit,
+    onDetachCatalogExercise: (String) -> Unit,
+    onCommit: (Map<String, ExerciseItemEntity>) -> Unit
+) {
+    val selectedItems = result.items.filter { it.selected }
+    val matchedCount = selectedItems.count { it.isMatchedInCatalog }
+    val unmatchedSelected = selectedItems.filter { !it.isMatchedInCatalog }
+    val totalBurn = selectedItems.sumOf { it.caloriesBurned.toDouble() }.toFloat()
+
+    var pickingForItem by remember { mutableStateOf<RecognizedWorkoutItem?>(null) }
+    var showConfirmNewExercisesDialog by remember { mutableStateOf(false) }
+
+    HealthCard(contentPadding = 14.dp) {
+        Text("运动识别结果与运动库优先匹配", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
+        Spacer(Modifier.height(4.dp))
+        Text(result.summary, fontSize = 12.sp, color = HealthColors.WaterBlue)
+        Spacer(Modifier.height(6.dp))
+
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (unmatchedSelected.isEmpty()) HealthColors.WaterSoftBg else Color(0xFFFFF8E7),
+            border = BorderStroke(
+                1.dp,
+                if (unmatchedSelected.isEmpty()) HealthColors.WaterBlue.copy(alpha = 0.3f) else HealthColors.StatusOrange.copy(alpha = 0.4f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = if (unmatchedSelected.isEmpty()) {
+                    "✓ 已选 ${selectedItems.size} 项运动全部命中本地/自建运动库，可直接记录消耗。"
+                } else {
+                    "已匹配库内 $matchedCount 项，另有 ${unmatchedSelected.size} 项未收录：记录前会先让你核对调节并归入「自建运动库」。"
+                },
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = if (unmatchedSelected.isEmpty()) HealthColors.WaterBlue else HealthColors.StatusOrange,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+
+        result.items.forEachIndexed { idx, item ->
+            if (idx > 0) {
+                HorizontalDivider(color = HealthColors.SubtleDivider, modifier = Modifier.padding(vertical = 8.dp))
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = item.selected,
+                        onCheckedChange = { onToggleItem(item.id) },
+                        colors = CheckboxDefaults.colors(checkedColor = HealthColors.WaterBlue)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.name,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = HealthColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = when {
+                                    !item.isMatchedInCatalog -> Color(0xFFFFF4E5)
+                                    item.matchedExerciseIsCustom -> HealthColors.WaterSoftBg
+                                    else -> HealthColors.SoftGreenBg
+                                }
+                            ) {
+                                Text(
+                                    text = when {
+                                        !item.isMatchedInCatalog -> "未收录 · 待归入自建运动库"
+                                        item.matchedExerciseIsCustom -> "已匹配自建运动库"
+                                        else -> "已匹配本地运动库"
+                                    },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = when {
+                                        !item.isMatchedInCatalog -> HealthColors.StatusOrange
+                                        item.matchedExerciseIsCustom -> HealthColors.WaterBlue
+                                        else -> HealthColors.PrimaryGreenDeep
+                                    },
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = if (item.isMatchedInCatalog) "换库内运动" else "从运动库查找",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HealthColors.WaterBlue,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { pickingForItem = item }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                            if (item.isMatchedInCatalog) {
+                                Text(
+                                    text = "改为新建",
+                                    fontSize = 10.sp,
+                                    color = HealthColors.TextMuted,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onDetachCatalogExercise(item.id) }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (item.note.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(item.note, fontSize = 10.sp, color = HealthColors.TextMuted)
+                        }
+                    }
+                    Text(
+                        text = "${item.caloriesBurned.roundToInt()}千卡",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HealthColors.WaterBlue
+                    )
+                }
+
+                // Duration & Calories Steppers
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 42.dp, top = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("时长：", fontSize = 11.sp, color = HealthColors.TextSecondary)
+                    Surface(
+                        shape = CircleShape,
+                        color = HealthColors.SegmentedBg,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable { onAdjustDuration(item.id, (item.durationMinutes - 5).coerceAtLeast(1)) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(AppIcons.Remove, contentDescription = "减时长", modifier = Modifier.size(13.dp))
+                        }
+                    }
+                    Text("${item.durationMinutes}分", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
+                    Surface(
+                        shape = CircleShape,
+                        color = HealthColors.SegmentedBg,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable { onAdjustDuration(item.id, item.durationMinutes + 5) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Add, contentDescription = "加时长", modifier = Modifier.size(13.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text("消耗：", fontSize = 11.sp, color = HealthColors.TextSecondary)
+                    Surface(
+                        shape = CircleShape,
+                        color = HealthColors.SegmentedBg,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable { onAdjustCalories(item.id, (item.caloriesBurned - 20f).coerceAtLeast(5f)) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(AppIcons.Remove, contentDescription = "减热量", modifier = Modifier.size(13.dp))
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = HealthColors.SegmentedBg,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable { onAdjustCalories(item.id, item.caloriesBurned + 20f) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Add, contentDescription = "加热量", modifier = Modifier.size(13.dp))
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text("MET ${FormatUtils.fmt1(item.metValue)}", fontSize = 10.sp, color = HealthColors.TextMuted)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = {
+                if (unmatchedSelected.isNotEmpty()) {
+                    showConfirmNewExercisesDialog = true
+                } else {
+                    onCommit(emptyMap())
+                }
+            },
+            enabled = selectedItems.isNotEmpty(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(24.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = HealthColors.WaterBlue)
+        ) {
+            Text(
+                text = if (unmatchedSelected.isNotEmpty()) {
+                    "下一步：确认 ${unmatchedSelected.size} 项入自建运动库并记录"
+                } else {
+                    "一键记录运动消耗（${totalBurn.roundToInt()} 千卡）"
+                },
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    pickingForItem?.let { item ->
+        CatalogExerciseSearchDialog(
+            initialQuery = item.name,
+            exercises = allExercises,
+            onSelect = { ex ->
+                onBindToCatalogExercise(item.id, ex)
+                pickingForItem = null
+            },
+            onDismiss = { pickingForItem = null }
+        )
+    }
+
+    if (showConfirmNewExercisesDialog && unmatchedSelected.isNotEmpty()) {
+        ConfirmNewExercisesToLibraryDialog(
+            drafts = unmatchedSelected.map { item ->
+                NewExerciseLibraryDraft(
+                    key = item.id,
+                    name = item.name,
+                    category = item.category,
+                    metValue = item.metValue,
+                    contextHint = "${item.durationMinutes}分钟 · ${item.caloriesBurned.roundToInt()}千卡"
+                )
+            },
+            allExercises = allExercises,
+            confirmButtonText = "确认入库并记录运动",
+            onDismiss = { showConfirmNewExercisesDialog = false },
+            onConfirm = { confirmedMap ->
+                showConfirmNewExercisesDialog = false
+                onCommit(confirmedMap)
+            }
+        )
     }
 }
 
@@ -770,6 +1205,7 @@ private fun NutritionLabelResultSection(
     result: NutritionLabelResult,
     selectedMealType: MealType,
     onSelectMealType: (MealType) -> Unit,
+    onUseExistingMatched: (Long, Float) -> Unit,
     onSaveOnly: (NutritionLabelResult) -> Unit,
     onSaveAndLog: (NutritionLabelResult) -> Unit
 ) {
@@ -804,6 +1240,50 @@ private fun NutritionLabelResultSection(
     HealthCard(contentPadding = 14.dp) {
         Text("营养成分表识别结果（已统一至每100g）", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
         Spacer(Modifier.height(6.dp))
+
+        if (result.matchedFoodId != null && result.matchedFoodId > 0L) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = HealthColors.SoftGreenBg,
+                border = BorderStroke(1.dp, HealthColors.PrimaryGreen.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${if (result.matchedFoodIsCustom) "自建库" else "本地库"}已有「${result.matchedFoodName}」",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HealthColors.PrimaryGreenDeep
+                        )
+                        Text(
+                            text = "可直接复用库内条目记入${selectedMealType.label}，或核对下方数值后新建自建食物。",
+                            fontSize = 10.sp,
+                            color = HealthColors.TextSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        onClick = {
+                            onUseExistingMatched(
+                                result.matchedFoodId,
+                                servingGrams.toFloatOrNull()?.coerceIn(1f, 3000f) ?: result.servingGrams
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("直接关联记录", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
 
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),

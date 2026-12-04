@@ -102,6 +102,31 @@ JSON Schema:
 2. riskAlerts 最多返回 5 条最核心风险，highlights 最多返回 4 条，保持精炼，避免长篇逐字复述配料表。
 3. 保持客观科学，不制造焦虑：合理合规的食品添加剂标明作用即可，重点提醒白砂糖/果葡糖浆/植脂末/氢化植物油/代可可脂/高钠等问题。
 """.trimIndent()
+
+        AiScanMode.WORKOUT_CAPTURE -> """
+你是一位精通运动生理学与运动记录 OCR 解析的健身教练。
+请仔细读取图片中的运动数据（如跑步机仪表盘、小米运动健康/Keep/Apple Fitness 截图、运动手表屏幕或健身场景），提取其中的运动名称、分类、时长（分钟）、消耗热量（千卡 kcal）及对应的代谢当量 MET 值。
+请保持思考过程简短克制，严格只返回一个完整合法的 JSON 对象，不要留空，也不要输出额外说明文字。
+
+JSON Schema:
+{
+  "summary": "一句话总结本次运动表现与消耗（中文，35字以内）",
+  "items": [
+    {
+      "name": "简洁规范的中文运动名称，例如：室内跑步机 / 户外跑步 / 健走 / 动感单车 / 羽毛球双打",
+      "category": "必须是以下枚举之一：$EXERCISE_CATEGORY_ENUM_HINT",
+      "durationMinutes": 35,
+      "caloriesBurned": 285.0,
+      "metValue": 7.5,
+      "note": "速度/配速/距离/坡度等摘要（20字以内）"
+    }
+  ]
+}
+注意：
+1. caloriesBurned 必须为千卡（kcal），若画面未显示热量可根据运动强度与常见65kg体重合理估算。
+2. durationMinutes 必须为正整数（分钟），metValue 范围 1.2 ~ 20.0。
+3. 若画面只有一项运动则 items 返回 1 项；若有多项训练记录可拆分返回（最多 6 项）。
+""".trimIndent()
     }
 
     fun userPromptFor(mode: AiScanMode, userHint: String): String {
@@ -109,6 +134,7 @@ JSON Schema:
             AiScanMode.MEAL_CALORIE -> "请识别这张照片里的食物、估算克重并计算每100克六维营养与热量，严格输出 JSON。"
             AiScanMode.NUTRITION_LABEL -> "请识别这张照片中的营养成分表原文数值与单位，严格输出 JSON。"
             AiScanMode.INGREDIENTS -> "请分析这张照片中的配料表健康程度、隐藏风险与食用建议，严格输出 JSON。"
+            AiScanMode.WORKOUT_CAPTURE -> "请识别这张照片中的运动项目名称、时长、消耗千卡与 MET 强度，严格输出 JSON。"
         }
         val trimmedHint = userHint.trim()
         return if (trimmedHint.isBlank()) base else "$base\n用户补充说明：$trimmedHint"

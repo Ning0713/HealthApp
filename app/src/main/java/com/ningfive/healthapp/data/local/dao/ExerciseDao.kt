@@ -15,6 +15,12 @@ interface ExerciseDao {
     @Query("SELECT * FROM exercise_items ORDER BY useCount DESC, id ASC")
     fun observeAllExercises(): Flow<List<ExerciseItemEntity>>
 
+    @Query("SELECT * FROM exercise_items ORDER BY useCount DESC, id ASC")
+    suspend fun getAllExercisesSnapshot(): List<ExerciseItemEntity>
+
+    @Query("SELECT * FROM exercise_items WHERE id = :id LIMIT 1")
+    suspend fun getExerciseById(id: Long): ExerciseItemEntity?
+
     @Query("SELECT * FROM exercise_items WHERE isCustom = 1 ORDER BY id DESC")
     fun observeCustomExercises(): Flow<List<ExerciseItemEntity>>
 
@@ -66,4 +72,13 @@ interface ExerciseDao {
 
     @Query("DELETE FROM exercise_logs WHERE id = :id")
     suspend fun deleteLogById(id: Long)
+
+    @Query("SELECT * FROM exercise_logs")
+    suspend fun getAllLogsSnapshot(): List<ExerciseLogEntity>
+
+    @Query("SELECT COUNT(*) FROM exercise_logs WHERE exerciseId = :exerciseId")
+    suspend fun countLogsByExerciseId(exerciseId: Long): Int
+
+    @Query("DELETE FROM exercise_logs WHERE exerciseId = :exerciseId")
+    suspend fun deleteLogsByExerciseId(exerciseId: Long)
 }

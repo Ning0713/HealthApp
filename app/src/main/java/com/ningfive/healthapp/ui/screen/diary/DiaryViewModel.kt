@@ -15,6 +15,7 @@ import com.ningfive.healthapp.data.local.entity.FoodItemEntity
 import com.ningfive.healthapp.data.local.entity.FoodLogEntity
 import com.ningfive.healthapp.data.local.entity.MealType
 import com.ningfive.healthapp.data.local.entity.WaterLogEntity
+import com.ningfive.healthapp.data.repository.PreparedWorkoutImport
 import com.ningfive.healthapp.di.AppContainer
 import com.ningfive.healthapp.domain.calculator.CalorieCalculator
 import com.ningfive.healthapp.domain.model.NutritionItemBreakdown
@@ -50,7 +51,8 @@ data class DiaryUiState(
     val allFoods: List<FoodItemEntity> = emptyList(),
     val allExercises: List<ExerciseItemEntity> = emptyList(),
     val activeFasting: FastingSessionEntity? = null,
-    val syncMessage: String? = null
+    val syncMessage: String? = null,
+    val pendingWorkoutImport: PreparedWorkoutImport? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -63,6 +65,7 @@ class DiaryViewModel(private val container: AppContainer) : ViewModel() {
 
     private val selectedDateFlow = MutableStateFlow(LocalDate.now())
     private val messageFlow = MutableStateFlow<String?>(null)
+    private val pendingWorkoutImportFlow = MutableStateFlow<PreparedWorkoutImport?>(null)
 
     init {
         viewModelScope.launch {
@@ -105,13 +108,19 @@ class DiaryViewModel(private val container: AppContainer) : ViewModel() {
         CatalogBundle(foods, exercises, latestWeight?.weightKg, activeFast)
     }
 
+    private val transientBundleFlow = combine(
+        messageFlow,
+        pendingWorkoutImportFlow
+    ) { msg, pendingImport -> msg to pendingImport }
+
     val uiState: StateFlow<DiaryUiState> = combine(
         dayRecordsFlow,
         weekSummaryFlow,
         prefs.settingsFlow,
         catalogsFlow,
-        messageFlow
-    ) { day, week, settings, catalog, message ->
+        transientBundleFlow
+    ) { day, week, settings, catalog, transient ->
+        val (message, pendingImport) = transient
         val totals = CalorieCalculator.aggregateFoodLogs(day.foods)
         val breakdown = CalorieCalculator.buildNutritionBreakdown(totals, settings.nutritionTargets)
         val burn = day.exercises.sumOf { it.caloriesBurned.toDouble() }.toFloat()
@@ -137,7 +146,8 @@ class DiaryViewModel(private val container: AppContainer) : ViewModel() {
             allFoods = catalog.foods,
             allExercises = catalog.exercises,
             activeFasting = catalog.activeFast,
-            syncMessage = message
+            syncMessage = message,
+            pendingWorkoutImport = pendingImport
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DiaryUiState())
 
@@ -196,70 +206,24 @@ class DiaryViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun addQuickManualFood(
+    fun confirmQuickCustomFoodAndLog(
         date: LocalDate,
         mealType: MealType,
-        name: String,
-        calories: Float,
-        carbs: Float,
-        protein: Float,
-        fat: Float,
-        fiber: Float,
-        minerals: Float,
-        vitamins: Float
+        candidate: FoodItemEntity,
+        grams: Float
     ) {
         viewModelScope.launch {
-            repo.addManualFoodLog(
-                FoodLogEntity(
-                    date = date.toString(),
-                    mealType = mealType.name,
-                    foodId = null,
-                    foodName = name.trim().ifBlank { "快捷记录" },
-                    unitName = "份",
-                    amount = 1f,
-                    grams = 100f,
-                    calories = calories.coerceAtLeast(0f),
-                    carbs = carbs.coerceAtLeast(0f),
-                    protein = protein.coerceAtLeast(0f),
-                    fat = fat.coerceAtLeast(0f),
-                    fiber = fiber.coerceAtLeast(0f),
-                    minerals = minerals.coerceAtLeast(0f),
-                    vitamins = vitamins.coerceAtLeast(0f)
-                )
+            val saved = repo.saveCustomFoodAndReturn(candidate)
+            val safeGrams = grams.coerceAtLeast(1f)
+            repo.addFoodLogFromItem(
+                date = date.toString(),
+                mealType = mealType,
+                food = saved,
+                unitName = saved.defaultUnitName.ifBlank { "份" },
+                amount = 1f,
+                grams = safeGrams
             )
-        }
-    }
-
-    fun createCustomFood(
-        name: String,
-        category: FoodCategory,
-        kcalPer100g: Float,
-        carbsPer100g: Float,
-        proteinPer100g: Float,
-        fatPer100g: Float,
-        fiberPer100g: Float,
-        mineralsPer100g: Float,
-        vitaminsPer100g: Float,
-        unitName: String,
-        gramsPerUnit: Float
-    ) {
-        viewModelScope.launch {
-            repo.saveCustomFood(
-                FoodItemEntity(
-                    name = name.trim(),
-                    category = category.name,
-                    kcalPer100g = kcalPer100g.coerceAtLeast(0f),
-                    carbsPer100g = carbsPer100g.coerceAtLeast(0f),
-                    proteinPer100g = proteinPer100g.coerceAtLeast(0f),
-                    fatPer100g = fatPer100g.coerceAtLeast(0f),
-                    fiberPer100g = fiberPer100g.coerceAtLeast(0f),
-                    mineralsPer100g = mineralsPer100g.coerceAtLeast(0f),
-                    vitaminsPer100g = vitaminsPer100g.coerceAtLeast(0f),
-                    defaultUnitName = unitName.trim().ifBlank { "份" },
-                    gramsPerUnit = gramsPerUnit.coerceAtLeast(1f),
-                    isCustom = true
-                )
-            )
+            messageFlow.value = "已将「${saved.name}」归入自建食物库并记入${mealType.label}"
         }
     }
 
@@ -269,18 +233,16 @@ class DiaryViewModel(private val container: AppContainer) : ViewModel() {
     suspend fun analyzeExerciseByText(description: String): Result<AiGeneratedExerciseResult> =
         aiClient.analyzeExerciseByText(uiState.value.settings.aiVisionConfig, description)
 
-    fun saveCustomFoodEntity(item: FoodItemEntity) {
-        viewModelScope.launch {
-            repo.saveCustomFood(item.copy(id = 0, isCustom = true))
-            messageFlow.value = "已将「${item.name.trim()}」加入本地食物库"
-        }
+    suspend fun saveCustomFoodEntityAndReturn(item: FoodItemEntity): FoodItemEntity {
+        val saved = repo.saveCustomFoodAndReturn(item)
+        messageFlow.value = "已将「${saved.name}」加入自建食物库"
+        return saved
     }
 
-    fun saveCustomExerciseEntity(item: ExerciseItemEntity) {
-        viewModelScope.launch {
-            repo.saveCustomExercise(item.copy(id = 0, isCustom = true))
-            messageFlow.value = "已将「${item.name.trim()}」加入本地运动库"
-        }
+    suspend fun saveCustomExerciseEntityAndReturn(item: ExerciseItemEntity): ExerciseItemEntity {
+        val saved = repo.saveCustomExerciseAndReturn(item)
+        messageFlow.value = "已将「${saved.name}」加入自建运动库"
+        return saved
     }
 
     fun toggleFavoriteFood(food: FoodItemEntity) {
@@ -303,36 +265,19 @@ class DiaryViewModel(private val container: AppContainer) : ViewModel() {
 
     fun addExerciseLog(
         date: LocalDate,
-        exerciseItem: ExerciseItemEntity?,
-        name: String,
+        exerciseItem: ExerciseItemEntity,
         durationMinutes: Int,
         caloriesBurned: Float,
         note: String
     ) {
         viewModelScope.launch {
-            repo.addExerciseLog(
-                ExerciseLogEntity(
-                    date = date.toString(),
-                    exerciseId = exerciseItem?.id,
-                    exerciseName = name.trim().ifBlank { exerciseItem?.name ?: "运动记录" },
-                    durationMinutes = durationMinutes.coerceAtLeast(1),
-                    caloriesBurned = caloriesBurned.coerceAtLeast(0f),
-                    externalSource = ExerciseSource.MANUAL,
-                    note = note.trim()
-                )
-            )
-        }
-    }
-
-    fun createCustomExercise(name: String, category: ExerciseCategory, metValue: Float) {
-        viewModelScope.launch {
-            repo.saveCustomExercise(
-                ExerciseItemEntity(
-                    name = name.trim(),
-                    category = category.name,
-                    metValue = metValue.coerceAtLeast(1f),
-                    isCustom = true
-                )
+            repo.addExerciseLogFromItem(
+                date = date.toString(),
+                exercise = exerciseItem,
+                durationMinutes = durationMinutes,
+                caloriesBurned = caloriesBurned,
+                note = note,
+                source = ExerciseSource.MANUAL
             )
         }
     }
@@ -353,15 +298,47 @@ class DiaryViewModel(private val container: AppContainer) : ViewModel() {
 
     fun importWorkoutXml(xmlContent: String) {
         viewModelScope.launch {
-            val result = runCatching { syncRepo.importFromWorkoutFile(xmlContent) }
-            messageFlow.value = result.fold(
-                onSuccess = { (ins, upd) ->
-                    if (ins == 0 && upd == 0) "未在文件中识别到有效 .tcx / .gpx 运动记录"
-                    else "运动文件导入成功：新增 $ins 条，更新 $upd 条"
+            val result = runCatching { syncRepo.prepareWorkoutFileImport(xmlContent) }
+            result.fold(
+                onSuccess = { prepared ->
+                    when {
+                        prepared.totalRecords == 0 -> {
+                            messageFlow.value = "未在文件中识别到有效 .tcx / .gpx 运动记录"
+                        }
+                        prepared.needsLibraryConfirmation -> {
+                            pendingWorkoutImportFlow.value = prepared
+                        }
+                        else -> {
+                            val (ins, upd) = syncRepo.commitPreparedWorkoutImport(prepared, emptyMap())
+                            messageFlow.value = "已匹配运动库并导入：新增 $ins 条，更新 $upd 条"
+                        }
+                    }
                 },
-                onFailure = { "运动文件解析失败：${it.localizedMessage ?: "格式不支持"}" }
+                onFailure = {
+                    messageFlow.value = "运动文件解析失败：${it.localizedMessage ?: "格式不支持"}"
+                }
             )
         }
+    }
+
+    fun confirmPendingWorkoutImport(confirmedBySourceSport: Map<String, ExerciseItemEntity>) {
+        val pending = pendingWorkoutImportFlow.value ?: return
+        pendingWorkoutImportFlow.value = null
+        viewModelScope.launch {
+            val res = runCatching { syncRepo.commitPreparedWorkoutImport(pending, confirmedBySourceSport) }
+            val newCustomCount = confirmedBySourceSport.values.count { it.id <= 0L }
+            messageFlow.value = res.fold(
+                onSuccess = { (ins, upd) ->
+                    val prefix = if (newCustomCount > 0) "已将 $newCustomCount 项运动归入自建运动库并导入" else "运动文件导入成功"
+                    "$prefix：新增 $ins 条，更新 $upd 条"
+                },
+                onFailure = { "运动文件导入失败：${it.localizedMessage ?: "保存异常"}" }
+            )
+        }
+    }
+
+    fun dismissPendingWorkoutImport() {
+        pendingWorkoutImportFlow.value = null
     }
 
     fun clearSyncMessage() {

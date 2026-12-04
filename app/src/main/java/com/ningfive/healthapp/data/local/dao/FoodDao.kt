@@ -20,6 +20,9 @@ interface FoodDao {
     @Query("SELECT * FROM food_items ORDER BY isFavorite DESC, useCount DESC, id ASC")
     fun observeAllFoods(): Flow<List<FoodItemEntity>>
 
+    @Query("SELECT * FROM food_items ORDER BY isFavorite DESC, useCount DESC, id ASC")
+    suspend fun getAllFoodsSnapshot(): List<FoodItemEntity>
+
     @Query("SELECT * FROM food_items WHERE isCustom = 1 ORDER BY id DESC")
     fun observeCustomFoods(): Flow<List<FoodItemEntity>>
 
@@ -80,4 +83,13 @@ interface FoodDao {
 
     @Query("DELETE FROM food_logs WHERE id = :id")
     suspend fun deleteLogById(id: Long)
+
+    @Query("SELECT * FROM food_logs")
+    suspend fun getAllLogsSnapshot(): List<FoodLogEntity>
+
+    @Query("SELECT COUNT(*) FROM food_logs WHERE foodId = :foodId")
+    suspend fun countLogsByFoodId(foodId: Long): Int
+
+    @Query("DELETE FROM food_logs WHERE foodId = :foodId")
+    suspend fun deleteLogsByFoodId(foodId: Long)
 }

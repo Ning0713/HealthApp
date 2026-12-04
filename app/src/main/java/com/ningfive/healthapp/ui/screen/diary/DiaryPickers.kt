@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,7 @@ import com.ningfive.healthapp.data.local.entity.FoodItemEntity
 import com.ningfive.healthapp.data.local.entity.MealType
 import com.ningfive.healthapp.data.local.entity.WaterLogEntity
 import com.ningfive.healthapp.domain.calculator.ExerciseAndFastingCalculator
+import com.ningfive.healthapp.domain.matcher.CatalogMatcher
 import com.ningfive.healthapp.domain.model.NutritionItemBreakdown
 import com.ningfive.healthapp.ui.components.CustomExerciseEditorDialog
 import com.ningfive.healthapp.ui.components.CustomFoodEditorDialog
@@ -79,10 +81,12 @@ import com.ningfive.healthapp.ui.components.FoodPortionSheet
 import com.ningfive.healthapp.ui.components.NutritionStructureCard
 import com.ningfive.healthapp.ui.theme.FormatUtils
 import com.ningfive.healthapp.ui.theme.HealthColors
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,11 +100,12 @@ fun FoodPickerSheet(
     onOpenAiLabelScan: () -> Unit = {},
     onToggleFavorite: (FoodItemEntity) -> Unit,
     onAddFromCatalog: (LocalDate, MealType, FoodItemEntity, String, Float, Float) -> Unit,
-    onAddQuickManual: (LocalDate, MealType, String, Float, Float, Float, Float, Float, Float, Float) -> Unit,
-    onSaveCustomFood: (FoodItemEntity) -> Unit,
+    onAddQuickCustomAndLog: (LocalDate, MealType, FoodItemEntity, Float) -> Unit,
+    onSaveCustomFood: suspend (FoodItemEntity) -> FoodItemEntity,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("ALL") }
     var pickedFoodId by remember { mutableStateOf<Long?>(null) }
@@ -455,9 +460,15 @@ fun FoodPickerSheet(
 
     if (showQuickManual) {
         QuickManualFoodDialog(
+            mealLabel = mealType.label,
+            existingFoods = foods,
+            onUseExistingFood = { matched ->
+                showQuickManual = false
+                pickedFoodId = matched.id
+            },
             onDismiss = { showQuickManual = false },
-            onConfirm = { name, kcal, c, p, f, fib, min, vit ->
-                onAddQuickManual(selectedDate, mealType, name, kcal, c, p, f, fib, min, vit)
+            onConfirm = { newCustomFood, grams ->
+                onAddQuickCustomAndLog(selectedDate, mealType, newCustomFood, grams)
                 showQuickManual = false
             }
         )
@@ -467,13 +478,23 @@ fun FoodPickerSheet(
         CustomFoodEditorDialog(
             existing = null,
             initialAiQuery = aiPrefillQuery,
+            existingFoods = foods,
             aiConfig = aiConfig,
             onAnalyzeByText = onAnalyzeFoodByText,
+            onUseExistingFood = { matched ->
+                showCreateCustom = false
+                pickedFoodId = matched.id
+            },
             onOpenAiSettings = onOpenAiSettings,
             onDismiss = { showCreateCustom = false },
             onConfirm = { item ->
-                onSaveCustomFood(item)
-                showCreateCustom = false
+                scope.launch {
+                    val saved = onSaveCustomFood(item)
+                    showCreateCustom = false
+                    if (saved.id > 0L) {
+                        pickedFoodId = saved.id
+                    }
+                }
             }
         )
     }
@@ -481,10 +502,15 @@ fun FoodPickerSheet(
 
 @Composable
 private fun QuickManualFoodDialog(
+    mealLabel: String,
+    existingFoods: List<FoodItemEntity>,
+    onUseExistingFood: (FoodItemEntity) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (String, Float, Float, Float, Float, Float, Float, Float) -> Unit
+    onConfirm: (FoodItemEntity, Float) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(FoodCategory.HOME_DISH) }
+    var gramsText by remember { mutableStateOf("100") }
     var kcal by remember { mutableStateOf("") }
     var carbs by remember { mutableStateOf("") }
     var protein by remember { mutableStateOf("") }
@@ -493,22 +519,122 @@ private fun QuickManualFoodDialog(
     var minerals by remember { mutableStateOf("") }
     var vitamins by remember { mutableStateOf("") }
 
+    val matchedExisting = remember(name, existingFoods) {
+        if (name.trim().length < 2) null else CatalogMatcher.matchFood(name, "", existingFoods)?.food
+    }
+    val grams = gramsText.toFloatOrNull()?.coerceIn(1f, 3000f) ?: 100f
+    val factor = 100f / grams
+    val per100Kcal = (kcal.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f) * factor
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("快捷手动记热量", fontWeight = FontWeight.Bold) },
+        title = { Text("快捷建卡并记入$mealLabel", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("餐食名称（如：公司套餐）") }, singleLine = true)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = HealthColors.SoftGreenBg,
+                    border = BorderStroke(1.dp, HealthColors.PrimaryGreen.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "为确保餐次中每项食物均在库内可查，确认后会先自动归入「自建食物库」，再记入$mealLabel。",
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = HealthColors.PrimaryGreenDeep,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
                 OutlinedTextField(
-                    value = kcal,
-                    onValueChange = { kcal = it },
-                    label = { Text("热量（千卡，必填）") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("食物名称（必填，如：公司鸡腿套餐）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
+                if (matchedExisting != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = HealthColors.WaterSoftBg,
+                        border = BorderStroke(1.dp, HealthColors.WaterBlue.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${if (matchedExisting.isCustom) "自建库" else "本地库"}已有「${matchedExisting.name}」",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HealthColors.WaterBlue
+                                )
+                                Text(
+                                    text = "${FormatUtils.fmt1(matchedExisting.kcalPer100g)}千卡/100g",
+                                    fontSize = 10.sp,
+                                    color = HealthColors.TextSecondary
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = HealthColors.WaterBlue,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onUseExistingFood(matchedExisting) }
+                            ) {
+                                Text(
+                                    text = "直接选用",
+                                    fontSize = 11.sp,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    FoodCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat.label, fontSize = 10.sp) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = kcal,
+                        onValueChange = { kcal = it },
+                        label = { Text("本份热量(千卡)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1.2f)
+                    )
+                    OutlinedTextField(
+                        value = gramsText,
+                        onValueChange = { gramsText = it },
+                        label = { Text("本份克重(g)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (per100Kcal > 0f) {
+                    Text(
+                        text = "入库换算：约 ${FormatUtils.fmt1(per100Kcal)} 千卡 / 100g（1份 = ${grams.roundToInt()}g）",
+                        fontSize = 11.sp,
+                        color = HealthColors.PrimaryGreenDeep
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(value = carbs, onValueChange = { carbs = it }, label = { Text("碳水g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
                     OutlinedTextField(value = protein, onValueChange = { protein = it }, label = { Text("蛋白g") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
@@ -522,22 +648,34 @@ private fun QuickManualFoodDialog(
             }
         },
         confirmButton = {
+            val k = kcal.toFloatOrNull()
             Button(
                 onClick = {
-                    val k = kcal.toFloatOrNull() ?: return@Button
-                    onConfirm(
-                        name.ifBlank { "快捷餐食" },
-                        k,
-                        carbs.toFloatOrNull() ?: 0f,
-                        protein.toFloatOrNull() ?: 0f,
-                        fat.toFloatOrNull() ?: 0f,
-                        fiber.toFloatOrNull() ?: 0f,
-                        minerals.toFloatOrNull() ?: 0f,
-                        vitamins.toFloatOrNull() ?: 0f
+                    val safeK = k ?: return@Button
+                    val cleanName = name.trim()
+                    if (cleanName.isBlank()) return@Button
+                    val round1: (Float) -> Float = { v -> (v * 10f).roundToInt() / 10f }
+                    val round2: (Float) -> Float = { v -> (v * 100f).roundToInt() / 100f }
+                    val foodEntity = FoodItemEntity(
+                        id = 0L,
+                        name = cleanName,
+                        category = category.name,
+                        kcalPer100g = round1((safeK * factor).coerceAtLeast(0f)),
+                        carbsPer100g = round1(((carbs.toFloatOrNull() ?: 0f) * factor).coerceAtLeast(0f)),
+                        proteinPer100g = round1(((protein.toFloatOrNull() ?: 0f) * factor).coerceAtLeast(0f)),
+                        fatPer100g = round1(((fat.toFloatOrNull() ?: 0f) * factor).coerceAtLeast(0f)),
+                        fiberPer100g = round1(((fiber.toFloatOrNull() ?: 0f) * factor).coerceAtLeast(0f)),
+                        mineralsPer100g = round2(((minerals.toFloatOrNull() ?: 0f) * factor).coerceAtLeast(0f)),
+                        vitaminsPer100g = round2(((vitamins.toFloatOrNull() ?: 0f) * factor).coerceAtLeast(0f)),
+                        defaultUnitName = "份",
+                        gramsPerUnit = round1(grams),
+                        isCustom = true
                     )
+                    onConfirm(foodEntity, grams)
                 },
+                enabled = name.trim().isNotBlank() && k != null && k >= 0f,
                 colors = ButtonDefaults.buttonColors(containerColor = HealthColors.PrimaryGreen)
-            ) { Text("保存") }
+            ) { Text("归入自建库并记录", color = Color.White, fontWeight = FontWeight.Bold) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
@@ -632,19 +770,25 @@ fun ExercisePickerSheet(
     aiConfig: AiVisionConfig = AiVisionConfig(),
     onAnalyzeExerciseByText: suspend (String) -> Result<AiGeneratedExerciseResult> = { Result.failure(IllegalStateException("未配置 AI")) },
     onOpenAiSettings: () -> Unit = {},
+    onOpenAiWorkoutScan: () -> Unit = {},
     onDismiss: () -> Unit,
-    onConfirm: (ExerciseItemEntity?, String, Int, Float, String) -> Unit,
-    onSaveCustomExercise: (ExerciseItemEntity) -> Unit
+    onConfirm: (ExerciseItemEntity, Int, Float, String) -> Unit,
+    onSaveCustomExercise: suspend (ExerciseItemEntity) -> ExerciseItemEntity
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var selectedCat by remember { mutableStateOf("ALL") }
-    var selectedItem by remember { mutableStateOf<ExerciseItemEntity?>(exercises.firstOrNull()) }
+    var selectedExerciseId by remember { mutableStateOf<Long?>(exercises.firstOrNull()?.id) }
     var durationText by remember { mutableStateOf("30") }
     var manualKcalText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var showCreateCustom by remember { mutableStateOf(false) }
     var aiPrefillQuery by remember { mutableStateOf("") }
+
+    val selectedItem = remember(exercises, selectedExerciseId) {
+        selectedExerciseId?.let { id -> exercises.firstOrNull { it.id == id } } ?: exercises.firstOrNull()
+    }
 
     val filtered = remember(exercises, query, selectedCat) {
         exercises.filter {
@@ -679,34 +823,73 @@ fun ExercisePickerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("记录运动消耗", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = HealthColors.TextPrimary)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = HealthColors.WaterSoftBg,
-                        border = BorderStroke(1.dp, HealthColors.WaterBlue.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable {
-                                aiPrefillQuery = query.trim()
-                                showCreateCustom = true
-                            }
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "关闭") }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = HealthColors.WaterSoftBg,
+                    border = BorderStroke(1.dp, HealthColors.WaterBlue.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onOpenAiWorkoutScan() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(AppIcons.Sparkle, contentDescription = null, tint = HealthColors.WaterBlue, modifier = Modifier.size(13.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text("AI 建运动", color = HealthColors.WaterBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Icon(AppIcons.PhotoCamera, contentDescription = null, tint = HealthColors.WaterBlue, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI 识图记运动", color = HealthColors.WaterBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFFF3F0FF),
+                    border = BorderStroke(1.dp, HealthColors.NutriMineralPurple.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            aiPrefillQuery = query.trim()
+                            showCreateCustom = true
                         }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(AppIcons.Sparkle, contentDescription = null, tint = HealthColors.NutriMineralPurple, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI 文字建运动", color = HealthColors.NutriMineralPurple, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    TextButton(onClick = {
-                        aiPrefillQuery = ""
-                        showCreateCustom = true
-                    }) {
-                        Text("+ 自建", color = HealthColors.WaterBlue, fontSize = 12.sp)
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, HealthColors.CardBorder),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            aiPrefillQuery = ""
+                            showCreateCustom = true
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("+ 自定义运动", color = HealthColors.WaterBlue, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
-                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "关闭") }
                 }
             }
 
@@ -752,7 +935,7 @@ fun ExercisePickerSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                selectedItem = ex
+                                selectedExerciseId = ex.id
                                 manualKcalText = ""
                             }
                     ) {
@@ -761,7 +944,32 @@ fun ExercisePickerSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(ex.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = HealthColors.TextPrimary)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    ex.name,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = HealthColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (ex.isCustom) {
+                                    Spacer(Modifier.width(5.dp))
+                                    Surface(shape = RoundedCornerShape(5.dp), color = HealthColors.WaterSoftBg) {
+                                        Text(
+                                            "自建",
+                                            fontSize = 10.sp,
+                                            color = HealthColors.WaterBlue,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
                             Text("MET ${FormatUtils.fmt1(ex.metValue)}", fontSize = 12.sp, color = HealthColors.WaterBlue)
                         }
                     }
@@ -818,7 +1026,7 @@ fun ExercisePickerSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = selectedItem?.name ?: "自定义运动",
+                            text = selectedItem?.name ?: "请先选择或新建运动",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = HealthColors.TextPrimary
@@ -860,14 +1068,16 @@ fun ExercisePickerSheet(
                     }
                     Button(
                         onClick = {
+                            val chosen = selectedItem ?: return@Button
+                            if (chosen.id <= 0L) return@Button
                             onConfirm(
-                                selectedItem,
-                                selectedItem?.name ?: "运动记录",
+                                chosen,
                                 durationMin,
                                 effectiveKcal,
                                 note
                             )
                         },
+                        enabled = selectedItem != null && selectedItem.id > 0L,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
@@ -886,15 +1096,25 @@ fun ExercisePickerSheet(
         CustomExerciseEditorDialog(
             existing = null,
             initialAiQuery = aiPrefillQuery,
+            existingExercises = exercises,
             aiConfig = aiConfig,
             onAnalyzeByText = onAnalyzeExerciseByText,
+            onUseExistingExercise = { matched ->
+                selectedExerciseId = matched.id
+                manualKcalText = ""
+                showCreateCustom = false
+            },
             onOpenAiSettings = onOpenAiSettings,
             onDismiss = { showCreateCustom = false },
             onConfirm = { item ->
-                onSaveCustomExercise(item)
-                selectedItem = item
-                manualKcalText = ""
-                showCreateCustom = false
+                scope.launch {
+                    val saved = onSaveCustomExercise(item)
+                    if (saved.id > 0L) {
+                        selectedExerciseId = saved.id
+                    }
+                    manualKcalText = ""
+                    showCreateCustom = false
+                }
             }
         )
     }
